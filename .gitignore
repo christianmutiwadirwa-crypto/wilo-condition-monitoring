@@ -1,0 +1,31 @@
+# Secrets & Environment
+.env
+*.env.local
+
+# Python & Virtualenvs
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.venv/
+env/
+
+# Runtime SQLite queues, logs & local data caches
+*.db
+*.db-wal
+*.db-shm
+campus_data/
+local/campus_data/
+events/
+rpi/events/
+local/events/
+cloud/events/
+rpi/uploads/
+rpi/master_data.csv
+rpi/data_by_date/
+uploads/acknowledged/
+
+# OS / Editor / Archives
+.DS_Store
+Thumbs.db
+*.zip

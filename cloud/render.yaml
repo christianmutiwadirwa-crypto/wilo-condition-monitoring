@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: wilo-motor-monitoring
+    env: python
+    buildCommand: pip install -r requirements_cloud.txt
+    startCommand: gunicorn -k gevent -w 1 --bind 0.0.0.0:$PORT --timeout 120 --access-logfile - --error-logfile - cloud_server:app
+    healthCheckPath: /health
+    plan: free
+    envVars:
+      - key: NEON_DB_URL_1
+        sync: false
+      - key: NEON_DB_URL_2
+        sync: false
+      - key: NEON_ROTATION_START_DATE
+        value: "2026-12-09"
+      - key: NEON_ROTATION_DAYS
+        value: "15"
+      - key: SECRET_KEY
+        generateValue: true
+      - key: PYTHON_VERSION
+        value: "3.11.10"
+      - key: PYTHONUNBUFFERED
+        value: "1"

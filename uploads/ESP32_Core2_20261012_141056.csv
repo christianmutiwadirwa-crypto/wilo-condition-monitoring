@@ -1,0 +1,56 @@
+=== METADATA ===
+Parameter,Value,Unit
+Device ID,ESP32_Core2,-
+File number,0,-
+File name,ESP32_Core2_20261012_141056.csv,-
+Reception time (UTC),2026-10-12T08:40:56.328859+00:00,-
+
+=== RECORDING INFO ===
+Parameter,Value,Unit
+Record start,1000,ms from boot
+Record stop,9000,ms from boot
+Duration,8.000,s
+Total samples,6400,samples
+Sample rate,800.0,Hz
+
+=== Z-AXIS STATISTICS ===
+Parameter,Value,Unit
+Maximum Az,12.345,m/s^2
+Minimum Az,-10.123,m/s^2
+Mean Az,0.05,m/s^2
+Std Dev Az,0.85,m/s^2
+Skewness Az,0.12,-
+Excess Kurtosis Az,0.34,-
+
+=== X-AXIS STATISTICS ===
+Parameter,Value,Unit
+Maximum Ax,2.5,m/s^2
+Minimum Ax,-2.1,m/s^2
+Mean Ax,0.02,m/s^2
+
+=== Y-AXIS STATISTICS ===
+Parameter,Value,Unit
+Maximum Ay,3.1,m/s^2
+Minimum Ay,-2.8,m/s^2
+Mean Ay,-0.01,m/s^2
+
+=== DISPLACEMENT STATISTICS (mm) ===
+Parameter,Value,Unit
+Peak Disp Z (mm),0.45,mm
+P2P Disp Z (mm),0.85,mm
+RMS Disp Z (mm),0.22,mm
+Peak Disp X (mm),0.15,mm
+P2P Disp X (mm),0.27,mm
+RMS Disp X (mm),0.08,mm
+Peak Disp Y (mm),0.18,mm
+P2P Disp Y (mm),0.34,mm
+RMS Disp Y (mm),0.09,mm
+
+=== FFT PEAKS (Z-AXIS) ===
+Rank,Frequency (Hz),Magnitude
+1,12.5,0.55
+2,25.0,0.44
+3,50.0,0.33
+4,75.0,0.22
+5,100.0,0.11
+=================================================

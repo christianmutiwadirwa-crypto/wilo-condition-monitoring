@@ -1,0 +1,73 @@
+=== METADATA ===
+Parameter,Value,Unit
+Device ID,ESP32_Core2,-
+File number,0,-
+File name,ESP32_Core2_20261012_141928.csv,-
+Reception time (UTC),2026-10-12T08:49:28.619746+00:00,-
+
+=== RECORDING INFO ===
+Parameter,Value,Unit
+Record start,1000,ms from boot
+Record stop,9000,ms from boot
+Duration,8.000,s
+Total samples,8000,samples
+Sample rate,1000.0,Hz
+
+=== Z-AXIS STATISTICS ===
+Parameter,Value,Unit
+Maximum Az,15.2,m/s^2
+Minimum Az,-12.4,m/s^2
+Mean Az,0.15,m/s^2
+Std Dev Az,1.82,m/s^2
+Skewness Az,0.05,-
+Excess Kurtosis Az,3.12,-
+
+=== X-AXIS STATISTICS ===
+Parameter,Value,Unit
+Maximum Ax,4.1,m/s^2
+Minimum Ax,-3.9,m/s^2
+Mean Ax,0.02,m/s^2
+
+=== Y-AXIS STATISTICS ===
+Parameter,Value,Unit
+Maximum Ay,3.7,m/s^2
+Minimum Ay,-3.5,m/s^2
+Mean Ay,-0.01,m/s^2
+
+=== DISPLACEMENT STATISTICS (mm) ===
+Parameter,Value,Unit
+Peak Disp Z (mm),0.45,mm
+P2P Disp Z (mm),0.86,mm
+RMS Disp Z (mm),0.28,mm
+Peak Disp X (mm),0.15,mm
+P2P Disp X (mm),0.29,mm
+RMS Disp X (mm),0.09,mm
+Peak Disp Y (mm),0.12,mm
+P2P Disp Y (mm),0.23,mm
+RMS Disp Y (mm),0.08,mm
+
+=== VELOCITY STATISTICS (m/s) ===
+Parameter,Value,Unit
+Peak Vel Z (m/s),0.08,m/s
+P2P Vel Z (m/s),0.16,m/s
+RMS Vel Z (m/s),0.05,m/s
+Peak Vel X (m/s),0.05,m/s
+P2P Vel X (m/s),0.1,m/s
+RMS Vel X (m/s),0.03,m/s
+Peak Vel Y (m/s),0.04,m/s
+P2P Vel Y (m/s),0.08,m/s
+RMS Vel Y (m/s),0.02,m/s
+
+=== FILTER & FFT DIAGNOSTICS ===
+Parameter,Value,Unit
+Cutoff Frequency (Hz),5.0,Hz
+Valid FFT Samples,512,samples
+
+=== FFT PEAKS (Z-AXIS) ===
+Rank,Frequency (Hz),Magnitude
+1,12.5,0.85
+2,25.0,0.62
+3,50.0,0.41
+4,75.0,0.25
+5,100.0,0.12
+=================================================

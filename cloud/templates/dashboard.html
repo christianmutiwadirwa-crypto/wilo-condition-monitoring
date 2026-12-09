@@ -1,0 +1,2740 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Wilo Motor Monitoring</title>
+    <script src="/static/socket.io.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-annotation@2.2.1/dist/chartjs-plugin-annotation.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap');
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Outfit', 'Inter', 'Segoe UI', sans-serif;
+            background: radial-gradient(circle at 50% 0%, #1e293b 0%, #0b0f19 100%);
+            color: #f8fafc;
+            min-height: 100vh;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+        }
+
+        /* ========== STATUS BAR ========== */
+        .status-bar {
+            background: rgba(15, 23, 42, 0.6);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            padding: 15px 25px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.4);
+            border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+            flex-shrink: 0;
+            z-index: 10;
+        }
+
+        .status-bar.alert-active {
+            background: rgba(153, 27, 27, 0.8);
+            animation: pulse-alert 1.5s ease-in-out infinite;
+        }
+
+        @keyframes pulse-alert {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.85; }
+        }
+
+        .cyrus-logo {
+            font-size: 24px;
+            font-weight: 700;
+            letter-spacing: -0.5px;
+            background: linear-gradient(135deg, #3b82f6 0%, #06b6d4 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        
+        .cyrus-logo-icon {
+            width: 32px;
+            height: 32px;
+            background: linear-gradient(135deg, #3b82f6 0%, #06b6d4 100%);
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            -webkit-text-fill-color: white;
+            font-size: 18px;
+            box-shadow: 0 4px 12px rgba(59, 130, 246, 0.4);
+        }
+
+        .status-center {
+            flex: 1;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 0 20px;
+        }
+
+        .status-left h1 {
+            font-size: 18px;
+            font-weight: 700;
+            color: #3b82f6;
+            margin-bottom: 4px;
+        }
+
+        .alert-info {
+            font-size: 13px;
+            color: #fca5a5;
+            font-weight: 600;
+        }
+
+        .alert-info.no-alert {
+            color: #94a3b8;
+        }
+
+        .status-right {
+            display: flex;
+            gap: 20px;
+            font-size: 12px;
+        }
+
+        .status-item {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-end;
+        }
+
+        .status-label {
+            color: #94a3b8;
+            font-size: 10px;
+            text-transform: uppercase;
+            margin-bottom: 2px;
+        }
+
+        .status-value {
+            font-weight: 700;
+            color: #f1f5f9;
+            font-size: 14px;
+        }
+
+        .connection-badge {
+            display: inline-block;
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            margin-right: 6px;
+            animation: pulse-badge 2s infinite;
+        }
+
+        @keyframes pulse-badge {
+            0%, 100% { opacity: 1; transform: scale(1); }
+            50% { opacity: 0.7; transform: scale(1.1); }
+        }
+
+        .connection-badge.connected {
+            background: #10b981;
+            box-shadow: 0 0 8px #10b981;
+        }
+
+        .connection-badge.disconnected {
+            background: #ef4444;
+            animation: none;
+        }
+
+        /* ========== CONTROLS ========== */
+        .time-filter-container {
+            display: flex;
+            background: #0f172a;
+            border: 1px solid #334155;
+            border-radius: 8px;
+            overflow: hidden;
+            font-family: inherit;
+        }
+        
+        .filter-tabs {
+            display: flex;
+            border-right: 1px solid #334155;
+        }
+
+        .filter-tab {
+            padding: 8px 12px;
+            background: transparent;
+            color: #94a3b8;
+            border: none;
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s;
+            border-right: 1px solid #334155;
+        }
+        
+        .filter-tab:last-child {
+            border-right: none;
+        }
+
+        .filter-tab:hover {
+            color: #f1f5f9;
+            background: #1e293b;
+        }
+
+        .filter-tab.active {
+            background: #3b82f6;
+            color: white;
+        }
+
+        .filter-content-area {
+            display: flex;
+            align-items: center;
+        }
+
+        .filter-content {
+            display: none;
+            align-items: center;
+            gap: 10px;
+            padding: 0 12px;
+        }
+
+        .filter-content.active {
+            display: flex;
+        }
+
+        .custom-input {
+            background: #1e293b;
+            color: #f1f5f9;
+            border: 1px solid #475569;
+            border-radius: 6px;
+            padding: 4px 8px;
+            font-size: 13px;
+            color-scheme: dark;
+            outline: none;
+        }
+        
+        .custom-input:focus {
+            border-color: #3b82f6;
+        }
+        
+        .input-label {
+            font-size: 12px;
+            color: #94a3b8;
+            font-weight: 600;
+        }
+
+        .apply-btn {
+            background: #10b981;
+            color: white;
+            border: none;
+            padding: 5px 10px;
+            border-radius: 6px;
+            font-weight: 600;
+            cursor: pointer;
+            font-size: 12px;
+            transition: all 0.2s;
+        }
+
+        .apply-btn:hover {
+            background: #059669;
+        }
+
+        .controls-bar {
+            background: rgba(30, 41, 59, 0.5);
+            backdrop-filter: blur(8px);
+            -webkit-backdrop-filter: blur(8px);
+            padding: 15px 25px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+            flex-shrink: 0;
+            z-index: 5;
+        }
+
+        .control-group {
+            display: flex;
+            align-items: center;
+            gap: 15px;
+        }
+
+        .control-label {
+            font-size: 13px;
+            font-weight: 600;
+            color: #94a3b8;
+            text-transform: uppercase;
+        }
+
+        .metric-buttons {
+            display: flex;
+            gap: 8px;
+            background: #0f172a;
+            padding: 4px;
+            border-radius: 8px;
+        }
+
+        .metric-btn {
+            padding: 8px 16px;
+            background: transparent;
+            border: none;
+            color: #94a3b8;
+            font-size: 13px;
+            font-weight: 600;
+            border-radius: 6px;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+
+        .metric-btn:hover {
+            background: #1e293b;
+            color: #f1f5f9;
+        }
+
+        .metric-btn.active {
+            background: #3b82f6;
+            color: white;
+            box-shadow: 0 0 12px rgba(59, 130, 246, 0.5);
+        }
+
+        .axis-buttons {
+            display: flex;
+            gap: 8px;
+        }
+
+        .axis-btn {
+            padding: 8px 16px;
+            background: #334155;
+            border: 1px solid #475569;
+            color: #f1f5f9;
+            font-size: 13px;
+            font-weight: 600;
+            border-radius: 6px;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+
+        .axis-btn:hover {
+            background: #475569;
+            border-color: #64748b;
+        }
+
+        .axis-btn.active {
+            background: #06b6d4;
+            border-color: #06b6d4;
+            color: white;
+            box-shadow: 0 0 12px rgba(6, 182, 212, 0.5);
+        }
+
+        /* ========== EVENT LOGGING UI ========== */
+        .event-actions {
+            display: flex;
+            gap: 15px;
+            align-items: center;
+        }
+        .event-dropdown {
+            position: relative;
+            display: inline-block;
+        }
+        .event-btn {
+            background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 8px;
+            font-family: 'Outfit', sans-serif;
+            font-weight: 600;
+            font-size: 0.9rem;
+            cursor: pointer;
+            box-shadow: 0 4px 15px rgba(239, 68, 68, 0.4);
+            transition: all 0.3s ease;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .event-btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 20px rgba(239, 68, 68, 0.6);
+        }
+        .dropdown-content {
+            display: none;
+            position: absolute;
+            right: 0;
+            background-color: rgba(17, 24, 39, 0.95);
+            min-width: 220px;
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 12px;
+            z-index: 1000;
+            backdrop-filter: blur(10px);
+            margin-top: 10px;
+            overflow: hidden;
+        }
+        .event-dropdown:hover .dropdown-content {
+            display: block;
+            animation: fadeIn 0.2s ease;
+        }
+        .dropdown-content a {
+            color: #e2e8f0;
+            padding: 12px 16px;
+            text-decoration: none;
+            display: block;
+            font-size: 0.9rem;
+            transition: background 0.2s;
+            border-bottom: 1px solid rgba(255,255,255,0.05);
+        }
+        .dropdown-content a:hover {
+            background-color: rgba(239, 68, 68, 0.2);
+            color: white;
+        }
+        .dropdown-content a:last-child {
+            border-bottom: none;
+        }
+        .library-btn {
+            background: rgba(255, 255, 255, 0.1);
+            color: #94a3b8;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            padding: 10px 15px;
+            border-radius: 8px;
+            font-family: 'Outfit', sans-serif;
+            font-size: 0.9rem;
+            cursor: pointer;
+            transition: all 0.3s ease;
+        }
+        .library-btn:hover {
+            background: rgba(255, 255, 255, 0.2);
+            color: white;
+        }
+        
+        /* Modal */
+        .modal {
+            display: none;
+            position: fixed;
+            z-index: 2000;
+            left: 0;
+            top: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0,0,0,0.8);
+            backdrop-filter: blur(5px);
+        }
+        .modal-content {
+            background: linear-gradient(145deg, #1e293b, #0f172a);
+            margin: 10% auto;
+            padding: 25px;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 16px;
+            width: 80%;
+            max-width: 700px;
+            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
+            color: white;
+        }
+        .modal-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 1px solid rgba(255,255,255,0.1);
+            padding-bottom: 15px;
+            margin-bottom: 15px;
+        }
+        .close-modal {
+            color: #94a3b8;
+            font-size: 28px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: color 0.2s;
+        }
+        .close-modal:hover {
+            color: white;
+        }
+        .events-table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+        .events-table th, .events-table td {
+            text-align: left;
+            padding: 12px;
+            border-bottom: 1px solid rgba(255,255,255,0.05);
+        }
+        .events-table th {
+            color: #94a3b8;
+            font-weight: 600;
+            text-transform: uppercase;
+            font-size: 0.8rem;
+        }
+        .download-link {
+            color: #3b82f6;
+            text-decoration: none;
+            font-weight: 600;
+        }
+        .download-link:hover {
+            text-decoration: underline;
+        }
+
+        
+        /* ========== EVENT LOGGING UI ========== */
+        .event-actions { display: flex; gap: 15px; align-items: center; }
+        .event-dropdown { position: relative; display: inline-block; }
+        .event-btn { background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%); color: white; border: none; padding: 10px 20px; border-radius: 8px; font-family: 'Outfit', sans-serif; font-weight: 600; font-size: 0.9rem; cursor: pointer; box-shadow: 0 4px 15px rgba(239, 68, 68, 0.4); transition: all 0.3s ease; display: flex; align-items: center; gap: 8px; }
+        .event-btn:hover { transform: translateY(-2px); box-shadow: 0 6px 20px rgba(239, 68, 68, 0.6); }
+        .dropdown-content { display: none; position: absolute; right: 0; background-color: rgba(17, 24, 39, 0.95); min-width: 220px; box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 12px; z-index: 1000; backdrop-filter: blur(10px); margin-top: 10px; overflow: hidden; }
+        .event-dropdown:hover .dropdown-content { display: block; }
+        .dropdown-content a { color: #e2e8f0; padding: 12px 16px; text-decoration: none; display: block; font-size: 0.9rem; transition: background 0.2s; border-bottom: 1px solid rgba(255,255,255,0.05); }
+        .dropdown-content a:hover { background-color: rgba(239, 68, 68, 0.2); color: white; }
+        .library-btn { background: rgba(255, 255, 255, 0.1); color: #94a3b8; border: 1px solid rgba(255, 255, 255, 0.2); padding: 10px 15px; border-radius: 8px; font-family: 'Outfit', sans-serif; font-size: 0.9rem; cursor: pointer; transition: all 0.3s ease; }
+        .library-btn:hover { background: rgba(255, 255, 255, 0.2); color: white; }
+        .modal { display: none; position: fixed; z-index: 2000; left: 0; top: 0; width: 100%; height: 100%; background-color: rgba(0,0,0,0.8); backdrop-filter: blur(5px); }
+        .modal-content { background: linear-gradient(145deg, #1e293b, #0f172a); margin: 10% auto; padding: 25px; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 16px; width: 80%; max-width: 700px; box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5); color: white; }
+        .modal-header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 15px; margin-bottom: 15px; }
+        .close-modal { color: #94a3b8; font-size: 28px; font-weight: bold; cursor: pointer; }
+        .events-table { width: 100%; border-collapse: collapse; }
+        .events-table th, .events-table td { text-align: left; padding: 12px; border-bottom: 1px solid rgba(255,255,255,0.05); }
+        .download-link { color: #3b82f6; text-decoration: none; font-weight: 600; }
+
+        /* ========== MAIN GRID ========== */
+        .main-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 12px;
+            padding: 12px 25px 25px;
+        }
+
+        .graph-column {
+            background: rgba(30, 41, 59, 0.6);
+            backdrop-filter: blur(10px);
+            border-radius: 16px;
+            padding: 20px 25px;
+            box-shadow: 0 8px 32px rgba(0,0,0,0.3);
+            border: 1px solid rgba(255, 255, 255, 0.05);
+            display: flex;
+            flex-direction: column;
+            transition: transform 0.3s ease, box-shadow 0.3s ease;
+        }
+
+        .graph-column:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 12px 40px rgba(0,0,0,0.4);
+        }
+
+        .column-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 20px;  /* Increased from 15px */
+        }
+
+        .column-title {
+            font-size: 16px;
+            font-weight: 700;
+            color: #3b82f6;
+        }
+
+        .column-title.secondary {
+            color: #06b6d4;
+        }
+
+        .freq-badge {
+            background: rgba(59, 130, 246, 0.2);
+            color: #60a5fa;
+            padding: 4px 12px;
+            border-radius: 6px;
+            font-size: 11px;
+            font-weight: 600;
+        }
+
+        .chart-wrapper {
+            position: relative;
+            height: 320px;
+        }
+
+        .threshold-legend {
+            display: flex;
+            gap: 15px;
+            font-size: 11px;
+            margin-top: 10px;
+            padding-top: 10px;
+            border-top: 1px solid #334155;
+        }
+
+        .legend-item {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .legend-line {
+            width: 25px;
+            height: 2px;
+            border-radius: 2px;
+        }
+
+        .legend-line.over { background: #ef4444; }
+        .legend-line.under { background: #10b981; }
+        .legend-line.max { background: #60a5fa; }
+        .legend-line.avg { background: #34d399; }
+        .legend-line.min { background: #06b6d4; }
+
+        /* ========== WAVEFORM SECTION ========== */
+        .waveform-row {
+            grid-column: 1 / -1;
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 15px;
+        }
+
+        .waveform-box {
+            background: rgba(30, 41, 59, 0.6);
+            backdrop-filter: blur(10px);
+            border-radius: 16px;
+            padding: 15px 20px;
+            box-shadow: 0 8px 32px rgba(0,0,0,0.3);
+            border: 1px solid rgba(255, 255, 255, 0.05);
+            transition: transform 0.3s ease, box-shadow 0.3s ease;
+        }
+        
+        .waveform-box:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 12px 40px rgba(0,0,0,0.4);
+        }
+
+        .waveform-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 8px;  /* Reduced from 15px */
+        }
+
+        .waveform-title {
+            font-size: 12px;  /* Reduced from 14px */
+            font-weight: 700;
+            color: #94a3b8;
+        }
+
+        .waveform-controls {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .slider-container {
+            display: flex;
+            align-items: center;
+            gap: 6px;  /* Reduced from 10px */
+        }
+
+        .slider-label {
+            font-size: 10px;  /* Reduced from 11px */
+            color: #64748b;
+        }
+
+        input[type="range"] {
+            width: 100px;  /* Reduced from 120px */
+            height: 4px;  /* Reduced from 6px */
+            background: #334155;
+            border-radius: 3px;
+            outline: none;
+            -webkit-appearance: none;
+        }
+
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 12px;  /* Reduced from 16px */
+            height: 12px;
+            background: #3b82f6;
+            border-radius: 50%;
+            cursor: pointer;
+            box-shadow: 0 0 8px rgba(59, 130, 246, 0.5);
+        }
+
+        input[type="range"]::-moz-range-thumb {
+            width: 12px;
+            height: 12px;
+            background: #3b82f6;
+            border-radius: 50%;
+            cursor: pointer;
+            border: none;
+        }
+
+        .slider-value {
+            font-size: 11px;  /* Reduced from 12px */
+            font-weight: 600;
+            color: #3b82f6;
+            min-width: 30px;  /* Reduced from 35px */
+        }
+
+        .waveform-chart {
+            height: 120px;  /* Reduced from 200px to make very compact */
+            position: relative;
+        }
+
+        /* ========== LOADING ========== */
+        .loading {
+            text-align: center;
+            color: #64748b;
+            padding: 40px;
+            font-size: 14px;
+        }
+
+        /* ========== RESPONSIVE ========== */
+        @media (max-width: 1200px) {
+            .main-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        @media (max-width: 768px) {
+            body {
+                overflow: auto; /* Allow scrolling on small screens */
+            }
+
+            .status-bar {
+                flex-direction: column;
+                align-items: flex-start;
+                padding: 10px 15px;
+                gap: 15px;
+            }
+
+            .status-center {
+                flex-direction: column;
+                align-items: flex-start;
+                padding: 0;
+                width: 100%;
+                gap: 10px;
+            }
+
+            .status-right {
+                flex-wrap: wrap;
+                justify-content: flex-start;
+                gap: 10px;
+                width: 100%;
+            }
+            
+            .status-item {
+                align-items: flex-start;
+                flex: 1 1 45%; /* Two columns for status items on mobile */
+            }
+
+            .controls-bar {
+                flex-direction: column;
+                align-items: stretch;
+                padding: 10px 15px;
+                gap: 10px;
+            }
+
+            .control-group {
+                flex-wrap: wrap;
+            }
+
+            .time-filter-container {
+                flex-direction: column;
+            }
+
+            .filter-tabs {
+                border-right: none;
+                border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+                overflow-x: auto; /* Allow tabs to scroll horizontally if needed */
+            }
+
+            .filter-tab {
+                flex: 1;
+                border-right: 1px solid rgba(255, 255, 255, 0.05);
+            }
+
+            .filter-content-area {
+                padding: 10px 0;
+                justify-content: center;
+            }
+
+            .filter-content {
+                flex-wrap: wrap;
+                justify-content: center;
+            }
+
+            .main-grid {
+                padding: 10px;
+                gap: 10px;
+            }
+
+            .graph-column {
+                padding: 15px;
+            }
+
+            .waveform-row {
+                grid-template-columns: 1fr;
+            }
+
+            .waveform-box {
+                padding: 10px;
+            }
+        }
+    
+        .status-middle {
+            flex: 1;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        .data-status-message {
+            padding: 8px 24px;
+            border-radius: 20px;
+            font-weight: 700;
+            font-size: 16px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            opacity: 0;
+            transition: opacity 0.3s ease;
+            display: none;
+        }
+
+        .data-status-message.error {
+            background: rgba(220, 38, 38, 0.2);
+            color: #f87171;
+            border: 1px solid #f87171;
+            animation: blink-error 1.5s infinite;
+            display: flex;
+            opacity: 1;
+        }
+
+        .data-status-message.success {
+            background: rgba(34, 197, 94, 0.2);
+            color: #4ade80;
+            border: 1px solid #4ade80;
+            display: flex;
+            opacity: 1;
+            box-shadow: 0 0 15px rgba(74, 222, 128, 0.4);
+        }
+
+        @keyframes blink-error {
+            0% { opacity: 1; box-shadow: 0 0 15px rgba(248,113,113,0.6); }
+            50% { opacity: 0.4; box-shadow: 0 0 0px rgba(248,113,113,0); }
+            100% { opacity: 1; box-shadow: 0 0 15px rgba(248,113,113,0.6); }
+        }
+
+        /* ========== THEME TOGGLE BUTTON ========== */
+        .theme-toggle-btn {
+            background: rgba(255,255,255,0.1);
+            border: 1px solid rgba(255,255,255,0.2);
+            color: #f1f5f9;
+            width: 38px;
+            height: 38px;
+            border-radius: 50%;
+            font-size: 17px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.3s ease;
+            flex-shrink: 0;
+        }
+        .theme-toggle-btn:hover {
+            background: rgba(255,255,255,0.22);
+            transform: rotate(20deg) scale(1.1);
+        }
+
+        /* ========== KPI MEASUREMENT CARDS ========== */
+        .kpi-section {
+            padding: 12px 25px 0;
+            flex-shrink: 0;
+        }
+        .kpi-section-title {
+            font-size: 11px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            color: #475569;
+            margin-bottom: 10px;
+        }
+        [data-theme="light"] .kpi-section-title { color: #64748b; }
+
+        .kpi-cards-row {
+            display: grid;
+            grid-template-columns: 2fr 1fr 1fr;
+            gap: 12px;
+        }
+        @media (max-width: 900px) {
+            .kpi-cards-row { grid-template-columns: 1fr; }
+        }
+        @media (min-width: 901px) and (max-width: 1200px) {
+            .kpi-cards-row { grid-template-columns: 1fr 1fr; }
+            .kpi-card--displacement { grid-column: 1 / -1; }
+        }
+
+        .kpi-card {
+            background: rgba(30, 41, 59, 0.7);
+            border: 1px solid rgba(255,255,255,0.06);
+            border-radius: 14px;
+            padding: 16px 20px 14px;
+            backdrop-filter: blur(10px);
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            transition: box-shadow 0.25s ease;
+        }
+        .kpi-card:hover { box-shadow: 0 6px 24px rgba(0,0,0,0.35); }
+        .kpi-card--displacement {
+            border-color: rgba(59,130,246,0.25);
+            box-shadow: 0 0 0 1px rgba(59,130,246,0.12) inset;
+        }
+        .kpi-card--velocity {
+            border-color: rgba(6,182,212,0.2);
+        }
+        .kpi-card--acceleration {
+            border-color: rgba(16,185,129,0.2);
+        }
+
+        .kpi-card-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .kpi-card-title {
+            font-size: 11px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.8px;
+            color: #94a3b8;
+        }
+        .kpi-card--displacement .kpi-card-title { color: #60a5fa; }
+        .kpi-card--velocity     .kpi-card-title { color: #22d3ee; }
+        .kpi-card--acceleration .kpi-card-title { color: #34d399; }
+
+        .kpi-axis-selector {
+            display: flex;
+            gap: 3px;
+            background: rgba(15,23,42,0.5);
+            border-radius: 6px;
+            padding: 2px;
+        }
+        .kpi-axis-btn {
+            padding: 3px 9px;
+            font-size: 11px;
+            font-weight: 700;
+            border: none;
+            border-radius: 4px;
+            background: transparent;
+            color: #64748b;
+            cursor: pointer;
+            transition: all 0.15s;
+            font-family: inherit;
+        }
+        .kpi-axis-btn:hover { color: #f1f5f9; background: rgba(255,255,255,0.06); }
+        .kpi-axis-btn[aria-pressed="true"] {
+            background: #3b82f6;
+            color: #fff;
+        }
+        .kpi-card--velocity     .kpi-axis-btn[aria-pressed="true"] { background: #06b6d4; }
+        .kpi-card--acceleration .kpi-axis-btn[aria-pressed="true"] { background: #10b981; }
+
+        .kpi-values-row {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 8px;
+        }
+        .kpi-value-block {
+            display: flex;
+            flex-direction: column;
+        }
+        .kpi-value-label {
+            font-size: 10px;
+            font-weight: 600;
+            color: #64748b;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            margin-bottom: 2px;
+        }
+        .kpi-value-num {
+            font-size: 28px;
+            font-weight: 700;
+            line-height: 1.05;
+            color: #f1f5f9;
+            transition: color 0.3s ease;
+            letter-spacing: -0.5px;
+        }
+        .kpi-card--displacement .kpi-value-num { font-size: 36px; }
+        .kpi-value-num.kpi-unavailable {
+            font-size: 20px;
+            color: #475569;
+            font-weight: 400;
+        }
+        .kpi-value-unit {
+            font-size: 11px;
+            color: #64748b;
+            font-weight: 500;
+            margin-top: 1px;
+        }
+        .kpi-freshness {
+            font-size: 10px;
+            color: #475569;
+            display: flex;
+            align-items: center;
+            gap: 4px;
+        }
+        .kpi-freshness.kpi-stale { color: #f59e0b; }
+        .kpi-freshness.kpi-disconnected { color: #ef4444; }
+        .kpi-freshness-dot {
+            width: 6px; height: 6px;
+            border-radius: 50%;
+            background: #10b981;
+            flex-shrink: 0;
+        }
+        .kpi-freshness.kpi-stale .kpi-freshness-dot { background: #f59e0b; }
+        .kpi-freshness.kpi-disconnected .kpi-freshness-dot { background: #ef4444; }
+
+        /* Light theme KPI overrides */
+        [data-theme="light"] .kpi-card {
+            background: rgba(255,255,255,0.9);
+            border-color: rgba(0,0,0,0.07);
+            box-shadow: 0 2px 12px rgba(0,0,0,0.07);
+        }
+        [data-theme="light"] .kpi-card--displacement { border-color: rgba(59,130,246,0.3); }
+        [data-theme="light"] .kpi-axis-selector { background: rgba(0,0,0,0.05); }
+        [data-theme="light"] .kpi-axis-btn { color: #94a3b8; }
+        [data-theme="light"] .kpi-axis-btn:hover { background: rgba(0,0,0,0.07); color: #0f172a; }
+        [data-theme="light"] .kpi-value-num { color: #0f172a; }
+        [data-theme="light"] .kpi-value-num.kpi-unavailable { color: #94a3b8; }
+        [data-theme="light"] .kpi-freshness { color: #94a3b8; }
+
+        /* ========== LIGHT THEME OVERRIDES ========== */
+        [data-theme="light"] body {
+            background: radial-gradient(circle at 50% 0%, #dbeafe 0%, #f0f4f8 100%);
+            color: #0f172a;
+        }
+        [data-theme="light"] .status-bar {
+            background: rgba(241,245,249,0.97);
+            border-bottom-color: rgba(0,0,0,0.07);
+        }
+        [data-theme="light"] .controls-bar {
+            background: rgba(226,232,240,0.92);
+            border-bottom-color: rgba(0,0,0,0.07);
+        }
+        [data-theme="light"] .graph-column,
+        [data-theme="light"] .waveform-box {
+            background: rgba(255,255,255,0.88);
+            border-color: rgba(0,0,0,0.07);
+            box-shadow: 0 4px 20px rgba(0,0,0,0.08);
+        }
+        [data-theme="light"] .cyrus-logo {
+            background: linear-gradient(135deg, #2563eb 0%, #0891b2 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+        [data-theme="light"] .status-value { color: #0f172a; }
+        [data-theme="light"] .status-label { color: #475569; }
+        [data-theme="light"] .column-title { color: #2563eb; }
+        [data-theme="light"] .column-title.secondary { color: #0891b2; }
+        [data-theme="light"] .time-filter-container { background: #e2e8f0; border-color: #cbd5e1; }
+        [data-theme="light"] .filter-tabs { border-right-color: #cbd5e1; }
+        [data-theme="light"] .filter-tab { color: #475569; }
+        [data-theme="light"] .filter-tab:hover { background: #cbd5e1; color: #0f172a; }
+        [data-theme="light"] .metric-buttons { background: #e2e8f0; }
+        [data-theme="light"] .metric-btn { color: #475569; }
+        [data-theme="light"] .metric-btn:hover { background: #cbd5e1; color: #0f172a; }
+        [data-theme="light"] .axis-btn { background: #cbd5e1; border-color: #94a3b8; color: #0f172a; }
+        [data-theme="light"] .control-label { color: #475569; }
+        [data-theme="light"] .waveform-title { color: #475569; }
+        [data-theme="light"] .threshold-legend { border-top-color: #cbd5e1; }
+        [data-theme="light"] .custom-input { background: #e2e8f0; color: #0f172a; border-color: #94a3b8; color-scheme: light; }
+        [data-theme="light"] .library-btn { background: rgba(0,0,0,0.07); color: #475569; border-color: rgba(0,0,0,0.15); }
+        [data-theme="light"] .library-btn:hover { background: rgba(0,0,0,0.12); color: #0f172a; }
+        [data-theme="light"] .theme-toggle-btn { background: rgba(0,0,0,0.07); border-color: rgba(0,0,0,0.14); color: #0f172a; }
+        [data-theme="light"] .data-status-message.success { background: rgba(34,197,94,0.12); }
+        [data-theme="light"] .data-status-message.error { background: rgba(220,38,38,0.1); }
+        [data-theme="light"] .alert-info.no-alert { color: #475569; }
+
+        /* ========== AI CONFIDENCE GAUGE ========== */
+        .gauge-wrap {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-end;
+            gap: 2px;
+        }
+        .gauge-label-top {
+            font-size: 10px;
+            color: #94a3b8;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+        [data-theme="light"] .gauge-label-top { color: #475569; }
+        .gauge-track {
+            fill: none;
+            stroke: rgba(255,255,255,0.09);
+            stroke-width: 4;
+            stroke-linecap: round;
+        }
+        [data-theme="light"] .gauge-track { stroke: rgba(0,0,0,0.1); }
+        .gauge-fill {
+            fill: none;
+            stroke-width: 4;
+            stroke-linecap: round;
+            transition: stroke-dashoffset 0.65s cubic-bezier(0.4,0,0.2,1), stroke 0.65s ease, filter 0.65s ease;
+            transform-origin: 20px 20px;
+            transform: rotate(-90deg);
+        }
+        .gauge-value-text {
+            font-size: 9px;
+            font-weight: 700;
+            text-anchor: middle;
+            dominant-baseline: central;
+            fill: #f1f5f9;
+            transition: fill 0.65s ease;
+            font-family: 'Outfit', sans-serif;
+        }
+        [data-theme="light"] .gauge-value-text { fill: #0f172a; }
+
+        /* ========== ANOMALY BADGE ========== */
+        .anomaly-badge {
+            position: absolute;
+            top: -8px;
+            right: -8px;
+            background: #ef4444;
+            color: white;
+            font-size: 10px;
+            font-weight: 800;
+            min-width: 20px;
+            height: 20px;
+            border-radius: 10px;
+            display: none;
+            align-items: center;
+            justify-content: center;
+            padding: 0 5px;
+            box-shadow: 0 0 10px rgba(239,68,68,0.8);
+            animation: badgePulse 2s infinite;
+            z-index: 10;
+            pointer-events: none;
+        }
+        .anomaly-badge.visible { display: flex; }
+        @keyframes badgePulse {
+            0%, 100% { transform: scale(1); box-shadow: 0 0 10px rgba(239,68,68,0.8); }
+            50% { transform: scale(1.18); box-shadow: 0 0 18px rgba(239,68,68,1); }
+        }
+        .event-dropdown { position: relative; } /* ensure relative is set */
+
+        /* ========== HEALTH SCORE KPI STRIP ========== */
+        .health-strip {
+            background: rgba(11, 17, 32, 0.45);
+            backdrop-filter: blur(8px);
+            -webkit-backdrop-filter: blur(8px);
+            padding: 8px 25px;
+            display: flex;
+            align-items: center;
+            gap: 18px;
+            border-bottom: 1px solid rgba(255,255,255,0.04);
+            flex-shrink: 0;
+            transition: background 0.4s ease;
+        }
+        [data-theme="light"] .health-strip {
+            background: rgba(219,234,254,0.55);
+            border-bottom-color: rgba(0,0,0,0.06);
+        }
+        .health-score-wrap {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-shrink: 0;
+        }
+        .health-score-circle {
+            width: 50px;
+            height: 50px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 15px;
+            font-weight: 800;
+            transition: background 0.6s ease, color 0.6s ease, box-shadow 0.6s ease;
+            position: relative;
+        }
+        .health-score-circle::after {
+            content: '';
+            position: absolute;
+            inset: -3px;
+            border-radius: 50%;
+            border: 2px solid currentColor;
+            opacity: 0.35;
+            transition: border-color 0.6s ease;
+        }
+        .health-score-good { background: rgba(16,185,129,0.18); color: #10b981; box-shadow: 0 0 14px rgba(16,185,129,0.3); }
+        .health-score-warn { background: rgba(245,158,11,0.18); color: #f59e0b; box-shadow: 0 0 14px rgba(245,158,11,0.3); }
+        .health-score-bad  { background: rgba(239,68,68,0.18);  color: #ef4444; box-shadow: 0 0 14px rgba(239,68,68,0.3); }
+        .health-title { font-size: 11px; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 2px; }
+        .health-subtitle { font-size: 10px; color: #64748b; transition: color 0.4s; }
+        [data-theme="light"] .health-title { color: #475569; }
+        [data-theme="light"] .health-subtitle { color: #64748b; }
+        .health-divider { width: 1px; height: 38px; background: rgba(255,255,255,0.07); flex-shrink: 0; }
+        [data-theme="light"] .health-divider { background: rgba(0,0,0,0.08); }
+        .health-sub-kpis { display: flex; gap: 18px; flex: 1; align-items: center; }
+        .health-sub-kpi { display: flex; flex-direction: column; gap: 4px; min-width: 100px; }
+        .kpi-label { font-size: 9px; color: #64748b; text-transform: uppercase; letter-spacing: 0.4px; }
+        [data-theme="light"] .kpi-label { color: #64748b; }
+        .kpi-bar-wrap { display: flex; align-items: center; gap: 7px; }
+        .kpi-bar-bg { flex: 1; height: 5px; background: rgba(255,255,255,0.07); border-radius: 3px; overflow: hidden; }
+        [data-theme="light"] .kpi-bar-bg { background: rgba(0,0,0,0.09); }
+        .kpi-bar-fill { height: 100%; border-radius: 3px; transition: width 0.65s ease, background 0.65s ease; width: 0%; }
+        .kpi-value { font-size: 11px; font-weight: 700; min-width: 36px; text-align: right; transition: color 0.65s ease; }
+        .health-status-text {
+            font-size: 10px;
+            margin-left: auto;
+            padding: 4px 12px;
+            border-radius: 12px;
+            font-weight: 700;
+            letter-spacing: 0.5px;
+            text-transform: uppercase;
+            transition: all 0.6s ease;
+            flex-shrink: 0;
+        }
+        .health-status-good { background: rgba(16,185,129,0.15); color: #10b981; }
+        .health-status-warn { background: rgba(245,158,11,0.15); color: #f59e0b; }
+        .health-status-bad  { background: rgba(239,68,68,0.15);  color: #ef4444; }
+
+        /* ========== TREND BADGE ========== */
+        .trend-badge {
+            font-size: 11px;
+            font-weight: 700;
+            padding: 3px 9px;
+            border-radius: 6px;
+            transition: all 0.45s ease;
+            white-space: nowrap;
+            display: none;
+        }
+        .trend-stable { background: rgba(100,116,139,0.18); color: #94a3b8; }
+        .trend-good   { background: rgba(16,185,129,0.15);  color: #10b981; }
+        .trend-warn   { background: rgba(245,158,11,0.18);  color: #f59e0b; }
+        .trend-danger { background: rgba(239,68,68,0.18);   color: #ef4444; animation: trendPulse 1.5s infinite; }
+        @keyframes trendPulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.6; }
+        }
+
+        /* ========== KPI MEASUREMENT CARDS ========== */
+        .kpi-section {
+            padding: 0 25px 16px;
+        }
+        .kpi-section-title {
+            font-size: 11px;
+            font-weight: 600;
+            color: #64748b;
+            text-transform: uppercase;
+            letter-spacing: 0.6px;
+            margin-bottom: 10px;
+        }
+        .kpi-cards-row {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 14px;
+        }
+        .kpi-card {
+            background: rgba(30, 41, 59, 0.72);
+            backdrop-filter: blur(14px);
+            border-radius: 18px;
+            padding: 20px 24px 16px;
+            border: 1px solid rgba(255,255,255,0.06);
+            box-shadow: 0 6px 28px rgba(0,0,0,0.32);
+            position: relative;
+            overflow: hidden;
+            transition: transform 0.25s ease, box-shadow 0.25s ease;
+        }
+        .kpi-card:hover {
+            transform: translateY(-3px);
+            box-shadow: 0 12px 40px rgba(0,0,0,0.45);
+        }
+        .kpi-card--displacement::before {
+            content: '';
+            position: absolute;
+            top: 0; left: 0; right: 0;
+            height: 3px;
+            background: linear-gradient(90deg, #3b82f6, #60a5fa);
+            border-radius: 18px 18px 0 0;
+        }
+        .kpi-card--velocity::before {
+            content: '';
+            position: absolute;
+            top: 0; left: 0; right: 0;
+            height: 3px;
+            background: linear-gradient(90deg, #06b6d4, #22d3ee);
+            border-radius: 18px 18px 0 0;
+        }
+        .kpi-card--acceleration::before {
+            content: '';
+            position: absolute;
+            top: 0; left: 0; right: 0;
+            height: 3px;
+            background: linear-gradient(90deg, #8b5cf6, #a78bfa);
+            border-radius: 18px 18px 0 0;
+        }
+        .kpi-card-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 16px;
+        }
+        .kpi-card-title {
+            font-size: 13px;
+            font-weight: 700;
+            color: #94a3b8;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+        .kpi-axis-selector {
+            display: flex;
+            background: rgba(0,0,0,0.25);
+            border-radius: 8px;
+            padding: 2px;
+            gap: 2px;
+        }
+        .kpi-axis-btn {
+            background: none;
+            border: none;
+            color: #64748b;
+            font-family: inherit;
+            font-size: 11px;
+            font-weight: 700;
+            padding: 4px 10px;
+            border-radius: 6px;
+            cursor: pointer;
+            transition: background 0.18s ease, color 0.18s ease;
+        }
+        .kpi-axis-btn[aria-pressed="true"] {
+            background: rgba(59, 130, 246, 0.25);
+            color: #60a5fa;
+        }
+        .kpi-axis-btn:hover { color: #f1f5f9; }
+        .kpi-values-row {
+            display: flex;
+            gap: 28px;
+            margin-bottom: 14px;
+        }
+        .kpi-value-block {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+        }
+        .kpi-value-label {
+            font-size: 10px;
+            color: #64748b;
+            text-transform: uppercase;
+            letter-spacing: 0.4px;
+            font-weight: 600;
+        }
+        .kpi-value-num {
+            font-size: 30px;
+            font-weight: 700;
+            line-height: 1;
+            color: #f1f5f9;
+            letter-spacing: -1px;
+            transition: color 0.3s ease;
+        }
+        .kpi-value-num.kpi-unavailable {
+            color: #475569;
+            font-size: 24px;
+        }
+        .kpi-value-unit {
+            font-size: 11px;
+            color: #475569;
+            font-weight: 500;
+        }
+        .kpi-freshness {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 11px;
+            color: #64748b;
+        }
+        .kpi-freshness-dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: #10b981;
+            flex-shrink: 0;
+            animation: kpiLivePulse 2s ease-in-out infinite;
+        }
+        .kpi-freshness.kpi-stale .kpi-freshness-dot {
+            background: #f59e0b;
+            animation: none;
+        }
+        .kpi-freshness.kpi-disconnected .kpi-freshness-dot {
+            background: #ef4444;
+            animation: none;
+        }
+        @keyframes kpiLivePulse {
+            0%, 100% { opacity: 1; box-shadow: 0 0 0 0 rgba(16,185,129,0.5); }
+            50% { opacity: 0.8; box-shadow: 0 0 0 4px rgba(16,185,129,0); }
+        }
+        @media (max-width: 900px) {
+            .kpi-cards-row { grid-template-columns: 1fr; }
+        }
+</style>
+</head>
+<body>
+    <!-- STATUS BAR -->
+    <div class="status-bar" id="statusBar">
+        <!-- LEFT LOGO - WILO MOTOR MONITORING -->
+        <div class="cyrus-logo">
+            <div class="cyrus-logo-icon">W</div>
+            Wilo Motor Monitoring
+        </div>
+
+        <!-- CENTER STATUS -->
+        <div class="status-center">
+            <div class="status-left">
+                <h1 style="display:none;">Wilo Motor Monitoring</h1>
+                <div class="alert-info no-alert" id="alertInfo">
+                    No alerts
+                </div>
+            </div>
+            
+            <div class="status-middle">
+                <div class="data-status-message" id="dataStatusMessage">
+                    ?? No Data Available
+                </div>
+            </div>
+<div class="status-right">
+                <div class="status-item">
+                    <span class="status-label">Connection</span>
+                    <span class="status-value">
+                        <span class="connection-badge disconnected" id="connectionBadge"></span>
+                        <span id="connectionText">Connecting...</span>
+                    </span>
+                </div>
+                <div class="status-item">
+                    <span class="status-label">Status</span>
+                    <span class="status-value" id="currentStatus">--</span>
+                </div>
+                <div class="status-item">
+                    <span class="status-label">Magnitude</span>
+                    <span class="status-value" id="currentMagnitude">--</span>
+                </div>
+                <div class="status-item">
+                    <span class="status-label">Frequency</span>
+                    <span class="status-value" id="currentFrequency">--</span>
+                </div>
+                <div class="status-item gauge-wrap">
+                    <span class="gauge-label-top">AI Confidence</span>
+                    <svg width="44" height="44" viewBox="0 0 40 40" style="overflow:visible;">
+                        <circle class="gauge-track" cx="20" cy="20" r="16"
+                            stroke-dasharray="100.5" stroke-dashoffset="0"/>
+                        <circle class="gauge-fill" id="gaugeArc" cx="20" cy="20" r="16"
+                            stroke="#10b981"
+                            stroke-dasharray="100.5"
+                            stroke-dashoffset="100.5"/>
+                        <text class="gauge-value-text" id="gaugeText" x="20" y="20">--</text>
+                    </svg>
+                </div>
+                <div class="status-item">
+                    <span class="status-label">Updated</span>
+                    <span class="status-value" id="lastUpdate">--</span>
+                </div>
+            </div>
+        </div>
+        
+        <div style="width:150px;display:flex;align-items:center;justify-content:flex-end;gap:10px;">
+            <button class="theme-toggle-btn" id="themeToggleBtn" onclick="toggleTheme()" title="Toggle dark / light mode">🌙</button>
+        </div>
+    </div>
+
+    <!-- HEALTH SCORE KPI STRIP -->
+    <div class="health-strip" id="healthStrip">
+        <div class="health-score-wrap">
+            <div class="health-score-circle health-score-good" id="healthCircle">--</div>
+            <div>
+                <div class="health-title">Machine Health</div>
+                <div class="health-subtitle" id="healthSubtitle">Calculating...</div>
+            </div>
+        </div>
+        <div class="health-divider"></div>
+        <div class="health-sub-kpis">
+            <div class="health-sub-kpi">
+                <span class="kpi-label">Threshold Safety</span>
+                <div class="kpi-bar-wrap">
+                    <div class="kpi-bar-bg"><div class="kpi-bar-fill" id="kpiThreshBar" style="background:#10b981;"></div></div>
+                    <span class="kpi-value" id="kpiThreshVal" style="color:#10b981;">--%</span>
+                </div>
+            </div>
+            <div class="health-sub-kpi">
+                <span class="kpi-label">AI Safety Score</span>
+                <div class="kpi-bar-wrap">
+                    <div class="kpi-bar-bg"><div class="kpi-bar-fill" id="kpiAiBar" style="background:#10b981;"></div></div>
+                    <span class="kpi-value" id="kpiAiVal" style="color:#10b981;">--%</span>
+                </div>
+            </div>
+            <div class="health-sub-kpi">
+                <span class="kpi-label">Alert Penalty</span>
+                <div class="kpi-bar-wrap">
+                    <div class="kpi-bar-bg"><div class="kpi-bar-fill" id="kpiAlertBar" style="background:#10b981;"></div></div>
+                    <span class="kpi-value" id="kpiAlertVal" style="color:#10b981;">0 alerts</span>
+                </div>
+            </div>
+        </div>
+        <span class="health-status-text health-status-good" id="healthStatusText">Healthy</span>
+    </div>
+
+    <!-- CONTROLS BAR -->
+    <div class="controls-bar">
+        <!-- DATE/TIME FILTER -->
+        <div class="control-group">
+            <div class="time-filter-container">
+                <!-- Filter Mode Tabs -->
+                <div class="filter-tabs">
+                    <button class="filter-tab active" data-mode="live" onclick="setFilterMode('live')">Live Data</button>
+                    {% if not is_cloud %}
+                    <button class="filter-tab" data-mode="day" onclick="setFilterMode('day')">Specific Day</button>
+                    <button class="filter-tab" data-mode="custom" onclick="setFilterMode('custom')">Custom Range</button>
+                    {% endif %}
+                </div>
+                
+                <!-- Filter Content Area -->
+                <div class="filter-content-area">
+                    <!-- Live Mode Controls -->
+                    <div id="filter-content-live" class="filter-content active">
+                        {% if is_cloud %}
+                        <!-- Cloud: locked to last 10 minutes only -->
+                        <span class="input-label" style="color:#60a5fa;font-weight:700;">⚡ Last 10 Minutes (Live)</span>
+                        {% else %}
+                        <select id="liveMinutesSelect" class="custom-input" onchange="applyFilter()">
+                            <option value="10">Last 10 Minutes</option>
+                            <option value="30">Last 30 Minutes</option>
+                            <option value="60">Last 1 Hour</option>
+                            <option value="360">Last 6 Hours</option>
+                            <option value="1440">Last 24 Hours</option>
+                        </select>
+                        {% endif %}
+                    </div>
+                    
+                    {% if not is_cloud %}
+                    <!-- Specific Day Controls -->
+                    <div id="filter-content-day" class="filter-content">
+                        <select id="dateSelect" class="custom-input">
+                            <option value="">⏳ Loading...</option>
+                        </select>
+                        <span class="input-label">Time:</span>
+                        <input type="time" id="dayStartTime" class="custom-input" title="Start Time">
+                        <span class="input-label">to</span>
+                        <input type="time" id="dayEndTime" class="custom-input" title="End Time">
+                        <button class="apply-btn" onclick="applyFilter()">Apply</button>
+                    </div>
+                    
+                    <!-- Custom Range Controls -->
+                    <div id="filter-content-custom" class="filter-content">
+                        <span class="input-label">From:</span>
+                        <input type="datetime-local" id="customStart" class="custom-input">
+                        <span class="input-label">To:</span>
+                        <input type="datetime-local" id="customEnd" class="custom-input">
+                        <button class="apply-btn" onclick="applyFilter()">Apply</button>
+                    </div>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+        
+        <!-- Metric and Secondary Axis controls removed — axis selection moved to per-card KPI controls -->
+        
+        <!-- EVENT LOGGING & LIBRARY -->
+        <div class="control-group event-actions" style="margin-left: auto;">
+            <button class="library-btn" onclick="openEventsModal()">
+                <i class="fas fa-folder-open"></i> Event Library
+            </button>
+            
+            <div class="event-dropdown">
+                <span class="anomaly-badge" id="anomalyBadge">0</span>
+                <button class="event-btn">
+                    <i class="fas fa-exclamation-triangle"></i> Log Event
+                </button>
+                <div class="dropdown-content">
+                    <a href="#" onclick="logEvent('Bearing Failure'); return false;">Bearing Failure</a>
+                    <a href="#" onclick="logEvent('Stator Winding Fault'); return false;">Stator Winding Fault</a>
+                    <a href="#" onclick="logEvent('Rotor Bar Damage'); return false;">Rotor Bar Damage</a>
+                    <a href="#" onclick="logEvent('Shaft Misalignment'); return false;">Shaft Misalignment</a>
+                    <a href="#" onclick="logEvent('Mechanical Unbalance'); return false;">Mechanical Unbalance</a>
+                    <a href="#" onclick="logEvent('Mechanical Looseness'); return false;">Mechanical Looseness</a>
+                    <a href="#" onclick="logEvent('Voltage Imbalance'); return false;">Voltage Imbalance</a>
+                    <a href="#" onclick="logEvent('Cavitation or Load Issue'); return false;">Cavitation or Load Issue</a>
+                    <a href="#" onclick="logEvent('Gearbox Fault'); return false;">Gearbox Fault</a>
+                    <a href="#" onclick="logEvent('Overheating'); return false;">Overheating</a>
+                    <a href="#" onclick="logEvent('Unknown Fault'); return false;" style="color: #ef4444; font-weight: bold;">Unknown Fault</a>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- KPI MEASUREMENT CARDS -->
+    <section class="kpi-section" aria-label="Machine KPI Measurements">
+        <div class="kpi-section-title">Live Vibration Readings</div>
+        <div class="kpi-cards-row">
+
+            <!-- DISPLACEMENT CARD (primary, largest) -->
+            <div class="kpi-card kpi-card--displacement" id="kpiCardDisplacement">
+                <div class="kpi-card-header">
+                    <span class="kpi-card-title">Displacement</span>
+                    <div class="kpi-axis-selector" role="radiogroup" aria-label="Displacement axis">
+                        <button class="kpi-axis-btn" aria-pressed="true"  data-kpi="displacement" data-axis="Z" onclick="setKpiAxis('displacement','Z',this)">Z</button>
+                        <button class="kpi-axis-btn" aria-pressed="false" data-kpi="displacement" data-axis="X" onclick="setKpiAxis('displacement','X',this)">X</button>
+                        <button class="kpi-axis-btn" aria-pressed="false" data-kpi="displacement" data-axis="Y" onclick="setKpiAxis('displacement','Y',this)">Y</button>
+                    </div>
+                </div>
+                <div class="kpi-values-row">
+                    <div class="kpi-value-block">
+                        <span class="kpi-value-label">Peak</span>
+                        <span class="kpi-value-num" id="kpiDispPeak">--</span>
+                        <span class="kpi-value-unit">mm</span>
+                    </div>
+                    <div class="kpi-value-block">
+                        <span class="kpi-value-label">Peak-to-Peak</span>
+                        <span class="kpi-value-num" id="kpiDispP2P">--</span>
+                        <span class="kpi-value-unit">mm</span>
+                    </div>
+                </div>
+                <div class="kpi-freshness" id="kpiFreshnessDisp">
+                    <span class="kpi-freshness-dot"></span>
+                    <span>Waiting for data...</span>
+                </div>
+            </div>
+
+            <!-- VELOCITY CARD -->
+            <div class="kpi-card kpi-card--velocity" id="kpiCardVelocity">
+                <div class="kpi-card-header">
+                    <span class="kpi-card-title">Velocity</span>
+                    <div class="kpi-axis-selector" role="radiogroup" aria-label="Velocity axis">
+                        <button class="kpi-axis-btn" aria-pressed="true"  data-kpi="velocity" data-axis="Z" onclick="setKpiAxis('velocity','Z',this)">Z</button>
+                        <button class="kpi-axis-btn" aria-pressed="false" data-kpi="velocity" data-axis="X" onclick="setKpiAxis('velocity','X',this)">X</button>
+                        <button class="kpi-axis-btn" aria-pressed="false" data-kpi="velocity" data-axis="Y" onclick="setKpiAxis('velocity','Y',this)">Y</button>
+                    </div>
+                </div>
+                <div class="kpi-values-row">
+                    <div class="kpi-value-block">
+                        <span class="kpi-value-label">Peak</span>
+                        <span class="kpi-value-num" id="kpiVelPeak">--</span>
+                        <span class="kpi-value-unit">m/s</span>
+                    </div>
+                    <div class="kpi-value-block">
+                        <span class="kpi-value-label">Peak-to-Peak</span>
+                        <span class="kpi-value-num" id="kpiVelP2P">--</span>
+                        <span class="kpi-value-unit">m/s</span>
+                    </div>
+                </div>
+                <div class="kpi-freshness" id="kpiFreshnessVel">
+                    <span class="kpi-freshness-dot"></span>
+                    <span>Waiting for data...</span>
+                </div>
+                <!-- Note: velocity values come from raw ESP32 JSON (not stored in CSV/DB) -->
+            </div>
+
+            <!-- ACCELERATION CARD -->
+            <div class="kpi-card kpi-card--acceleration" id="kpiCardAcceleration">
+                <div class="kpi-card-header">
+                    <span class="kpi-card-title">Acceleration</span>
+                    <div class="kpi-axis-selector" role="radiogroup" aria-label="Acceleration axis">
+                        <button class="kpi-axis-btn" aria-pressed="true"  data-kpi="acceleration" data-axis="Z" onclick="setKpiAxis('acceleration','Z',this)">Z</button>
+                        <button class="kpi-axis-btn" aria-pressed="false" data-kpi="acceleration" data-axis="X" onclick="setKpiAxis('acceleration','X',this)">X</button>
+                        <button class="kpi-axis-btn" aria-pressed="false" data-kpi="acceleration" data-axis="Y" onclick="setKpiAxis('acceleration','Y',this)">Y</button>
+                    </div>
+                </div>
+                <div class="kpi-values-row">
+                    <div class="kpi-value-block">
+                        <span class="kpi-value-label">Peak</span>
+                        <span class="kpi-value-num" id="kpiAccPeak">--</span>
+                        <span class="kpi-value-unit">m/s²</span>
+                    </div>
+                    <div class="kpi-value-block">
+                        <span class="kpi-value-label">Peak-to-Peak</span>
+                        <span class="kpi-value-num" id="kpiAccP2P">--</span>
+                        <span class="kpi-value-unit">m/s²</span>
+                    </div>
+                </div>
+                <div class="kpi-freshness" id="kpiFreshnessAcc">
+                    <span class="kpi-freshness-dot"></span>
+                    <span>Waiting for data...</span>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- MAIN GRID — Trend history charts -->
+    <div class="main-grid">
+        <!-- ACCELERATION TREND (Z-Axis, with threshold markers) -->
+        <div class="graph-column">
+            <div class="column-header">
+                <span class="column-title">Acceleration Trend &mdash; Z-Axis</span>
+                <div style="display:flex;align-items:center;gap:8px;">
+                    <span class="trend-badge" id="trendBadgePrimary"></span>
+                    <span class="freq-badge" id="freqBadgePrimary">-- Hz</span>
+                </div>
+            </div>
+            <div class="chart-wrapper">
+                <canvas id="primaryChart"></canvas>
+            </div>
+            <div class="threshold-legend" id="primaryLegend">
+                <div class="legend-item"><div class="legend-line over"></div><span>OVER threshold</span></div>
+                <div class="legend-item"><div class="legend-line max"></div><span>Max</span></div>
+                <div class="legend-item"><div class="legend-line avg"></div><span>Avg</span></div>
+                <div class="legend-item"><div class="legend-line min"></div><span>Min</span></div>
+            </div>
+        </div>
+
+        <!-- DISPLACEMENT TREND (Z-Axis) -->
+        <div class="graph-column">
+            <div class="column-header">
+                <span class="column-title secondary">Displacement Trend &mdash; Z-Axis</span>
+                <div style="display:flex;align-items:center;gap:8px;">
+                    <span class="trend-badge" id="trendBadgeSecondary"></span>
+                    <span class="freq-badge" id="freqBadgeSecondary" style="display:none;"></span>
+                </div>
+            </div>
+            <div class="chart-wrapper">
+                <canvas id="secondaryChart"></canvas>
+            </div>
+            <div class="threshold-legend">
+                <div class="legend-item"><div class="legend-line max"></div><span>Peak (mm)</span></div>
+                <div class="legend-item"><div class="legend-line avg"></div><span>Avg (mm)</span></div>
+                <div class="legend-item"><div class="legend-line min"></div><span>P2P (mm)</span></div>
+            </div>
+        </div>
+    </div>
+
+
+    <!-- EVENTS MODAL -->
+    <div id="eventsModal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 style="margin: 0; font-size: 1.5rem; display: flex; align-items: center; gap: 10px;">
+                    <i class="fas fa-folder-open" style="color: #60a5fa;"></i> Event Library
+                </h2>
+                <span class="close-modal" onclick="closeEventsModal()">&times;</span>
+            </div>
+            <div style="max-height: 400px; overflow-y: auto;">
+                <table class="events-table">
+                    <thead>
+                        <tr>
+                            <th>Fault Type</th>
+                            <th>Filename (Timestamp)</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody id="eventsTableBody">
+                        <tr>
+                            <td colspan="3" style="text-align: center; color: #94a3b8;">Loading events...</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // ========== GLOBAL STATE ==========
+        const socket = typeof io !== 'undefined' ? io() : { on: function(){}, emit: function(){} };
+        if (typeof io === 'undefined') {
+            console.error('Socket.IO failed to load. Live updates will be disabled.');
+        }
+        let currentMetric = 'acceleration';
+        // KPI axis state (per-card)
+        const kpiAxis = { displacement: 'Z', velocity: 'Z', acceleration: 'Z' };
+        let thresholds = null;
+        let currentDate = null;  // Selected date (null = live mode)
+
+        // Chart instances
+        let primaryChart, secondaryChart;
+
+        // ========== HEALTH & TREND GLOBALS ==========
+        let sessionAnomalyCount = 0;
+        let healthAiBuffer = [];        // Rolling last 20 ai_confidence readings
+        let healthAlertCount = 0;       // Alerts fired this session
+        let trendBufferPrimary = [];    // Rolling last 20 avg values — Z-axis
+        let trendBufferSecondary = [];  // Rolling last 20 avg values — secondary axis
+        const TREND_BUFFER_SIZE = 20;
+
+        // ========== THRESHOLD HELPERS ==========
+        async function loadThresholds() {
+            try {
+                const response = await fetch('/api/thresholds');
+                thresholds = await response.json();
+                console.log('Thresholds loaded:', thresholds);
+                // Apply real threshold values to chart annotations now that they are loaded
+                updateThresholdLines(currentMetric);
+            } catch (error) {
+                console.error('Failed to load thresholds:', error);
+            }
+        }
+
+        function getThresholdLines(metric) {
+            if (!thresholds || !thresholds.z_axis || !thresholds.z_axis[metric]) {
+                return null;
+            }
+
+            const t = thresholds.z_axis[metric];
+            return {
+                over_positive: t.over_positive,
+                under_positive: t.under_positive,
+                under_negative: t.under_negative,
+                over_negative: t.over_negative
+            };
+        }
+
+        // ========== EVENT LOGGING FUNCTIONS ==========
+        function showToast(message, duration = 3000) {
+            let container = document.getElementById('toastContainer');
+            if (!container) {
+                container = document.createElement('div');
+                container.id = 'toastContainer';
+                container.style.cssText = 'position: fixed; bottom: 20px; right: 20px; z-index: 9999; display: flex; flex-direction: column; gap: 10px;';
+                document.body.appendChild(container);
+            }
+            const toast = document.createElement('div');
+            toast.style.cssText = 'background: rgba(15, 23, 42, 0.95); color: #f8fafc; padding: 12px 20px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.1); box-shadow: 0 10px 25px rgba(0,0,0,0.5); font-size: 14px; font-weight: 600; backdrop-filter: blur(10px);';
+            toast.textContent = message;
+            container.appendChild(toast);
+            setTimeout(() => {
+                toast.style.opacity = '0';
+                toast.style.transition = 'opacity 0.3s ease';
+                setTimeout(() => toast.remove(), 300);
+            }, duration);
+        }
+
+        async function logEvent(faultType) {
+            showToast(`Logging event: ${faultType}...`, 3000);
+            try {
+                const response = await fetch('/api/log_event', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ fault_type: faultType })
+                });
+                const result = await response.json();
+                if (response.ok) {
+                    showToast(`✅ Event saved: ${faultType}`, 5000);
+                } else {
+                    showToast(`❌ Error: ${result.message}`, 5000);
+                }
+            } catch (err) {
+                showToast(`❌ Error connecting to server`, 5000);
+            }
+        }
+
+        function openEventsModal() {
+            document.getElementById('eventsModal').style.display = 'block';
+            fetchEvents();
+        }
+
+        function closeEventsModal() {
+            document.getElementById('eventsModal').style.display = 'none';
+        }
+
+        async function fetchEvents() {
+            const tbody = document.getElementById('eventsTableBody');
+            tbody.innerHTML = '<tr><td colspan="3" style="text-align: center; color: #94a3b8;">Loading...</td></tr>';
+            try {
+                const response = await fetch('/api/events');
+                const events = await response.json();
+                
+                if (events.length === 0) {
+                    tbody.innerHTML = '<tr><td colspan="3" style="text-align: center; color: #94a3b8;">No events recorded yet.</td></tr>';
+                    return;
+                }
+                
+                // Sort by filename descending (newest first)
+                events.sort((a, b) => b.filename.localeCompare(a.filename));
+                
+                tbody.innerHTML = events.map(e => `
+                    <tr>
+                        <td style="font-weight: 600;">${e.fault_type}</td>
+                        <td style="color: #94a3b8;">${e.filename}</td>
+                        <td><a href="/api/events/download/${e.path}" class="download-link" target="_blank"><i class="fas fa-download"></i> Download CSV</a></td>
+                    </tr>
+                `).join('');
+            } catch (err) {
+                tbody.innerHTML = '<tr><td colspan="3" style="text-align: center; color: #ef4444;">Error loading events.</td></tr>';
+            }
+        }
+
+        // Close modal when clicking outside
+        window.onclick = function(event) {
+            const modal = document.getElementById('eventsModal');
+            if (event.target == modal) {
+                closeEventsModal();
+            }
+        }
+
+
+        // ========== CHART INITIALIZATION ==========
+        function initCharts() {
+            const darkColors = {
+                text: '#f1f5f9',
+                grid: '#334155',
+                over: '#ef4444',  // red for OVER threshold lines
+                max: '#60a5fa',
+                avg: '#34d399',
+                min: '#06b6d4',
+                alert: '#ef4444'
+            };
+
+            // Primary Chart (Z-axis with thresholds) - Shows 3 LINES
+            primaryChart = new Chart(document.getElementById('primaryChart'), {
+                type: 'line',
+                data: {
+                    datasets: [
+                        { label: 'Max', data: [], borderColor: darkColors.max, borderWidth: 2, pointRadius: 0, fill: false, tension: 0 },
+                        { label: 'Avg', data: [], borderColor: darkColors.avg, borderWidth: 2, pointRadius: 0, fill: false, tension: 0 },
+                        { label: 'Min', data: [], borderColor: darkColors.min, borderWidth: 2, pointRadius: 0, fill: false, tension: 0 },
+                        { 
+                            label: 'Alerts', 
+                            data: [], 
+                            borderColor: darkColors.alert,
+                            backgroundColor: darkColors.alert,
+                            pointRadius: 8,
+                            pointStyle: 'circle',
+                            showLine: false
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    interaction: { mode: 'index', intersect: false },
+                    plugins: {
+                        legend: { display: false },
+                        annotation: {
+                            annotations: {
+                                zero_line: {
+                                    type: 'line',
+                                    yMin: 0,
+                                    yMax: 0,
+                                    borderColor: '#64748b',
+                                    borderWidth: 3,
+                                    label: { 
+                                        content: '0', 
+                                        enabled: true, 
+                                        color: '#64748b',
+                                        position: 'start'
+                                    }
+                                },
+                                over_pos: {
+                                    type: 'line',
+                                    yMin: 45,
+                                    yMax: 45,
+                                    borderColor: darkColors.over,
+                                    borderWidth: 2,
+                                    borderDash: [5, 5],
+                                    label: { 
+                                        content: 'OVER', 
+                                        enabled: true, 
+                                        color: darkColors.over,
+                                        position: 'end'
+                                    }
+                                },
+                                over_neg: {
+                                    type: 'line',
+                                    yMin: -20,
+                                    yMax: -20,
+                                    borderColor: darkColors.over,
+                                    borderWidth: 2,
+                                    borderDash: [5, 5],
+                                    label: { 
+                                        content: 'OVER', 
+                                        enabled: true, 
+                                        color: darkColors.over,
+                                        position: 'end'
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    scales: {
+                        x: {
+                            type: 'time',
+                            time: { tooltipFormat: 'MMM d, yyyy HH:mm:ss' },
+                            grid: { color: darkColors.grid },
+                            ticks: { 
+                                color: darkColors.text, 
+                                font: { size: 10 },
+                                callback: function(value, index, values) {
+                                    const date = new Date(value);
+                                    return date.toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+                                }
+                            }
+                        },
+                        y: {
+                            grid: { 
+                                color: darkColors.grid,
+                                lineWidth: function(context) {
+                                    return context.tick.value === 0 ? 0 : 1;
+                                }
+                            },
+                            ticks: { color: darkColors.text, font: { size: 10 } }
+                        }
+                    }
+                }
+            });
+
+            // Secondary Chart (X/Y axis) - Shows 3 LINES (Max/Avg/Min)
+            secondaryChart = new Chart(document.getElementById('secondaryChart'), {
+                type: 'line',
+                data: {
+                    datasets: [
+                        { label: 'Max', data: [], borderColor: darkColors.max, borderWidth: 2, pointRadius: 0, fill: false, tension: 0 },
+                        { label: 'Avg', data: [], borderColor: darkColors.avg, borderWidth: 2, pointRadius: 0, fill: false, tension: 0 },
+                        { label: 'Min', data: [], borderColor: darkColors.min, borderWidth: 2, pointRadius: 0, fill: false, tension: 0 }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    interaction: { mode: 'index', intersect: false },
+                    plugins: { 
+                        legend: { display: false },
+                        annotation: {
+                            annotations: {
+                                zero_line: {
+                                    type: 'line',
+                                    yMin: 0,
+                                    yMax: 0,
+                                    borderColor: '#64748b',
+                                    borderWidth: 1,
+                                    borderDash: [4, 4]
+                                }
+                            }
+                        }
+                    },
+                    scales: {
+                        x: {
+                            type: 'time',
+                            time: { tooltipFormat: 'MMM d, yyyy HH:mm:ss' },
+                            grid: { color: darkColors.grid },
+                            ticks: { 
+                                color: darkColors.text, 
+                                font: { size: 10 },
+                                callback: function(value, index, values) {
+                                    const date = new Date(value);
+                                    return date.toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+                                }
+                            }
+                        },
+                        y: {
+                            // Auto-scale: Chart.js will fit tightly to data values
+                            min: undefined,
+                            max: undefined,
+                            grid: { color: darkColors.grid },
+                            ticks: {
+                                color: darkColors.text,
+                                font: { size: 10 },
+                                // Show up to 5 decimal places for small displacement values
+                                callback: function(value) {
+                                    if (Math.abs(value) < 0.001) return value.toExponential(2);
+                                    if (Math.abs(value) < 1) return value.toFixed(4);
+                                    return value.toFixed(2);
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
+
+        // ========== CHART TIME BOUNDS ==========
+        function applyChartTimeBounds(chart) {
+            if (!chart || !chart.options || !chart.options.scales || !chart.options.scales.x) return;
+            
+            if (filterStart && filterEnd) {
+                // filterStart and filterEnd are in seconds, Chart.js needs milliseconds
+                chart.options.scales.x.min = filterStart * 1000;
+                chart.options.scales.x.max = filterEnd * 1000;
+            } else {
+                delete chart.options.scales.x.min;
+                delete chart.options.scales.x.max;
+            }
+        }
+
+        // ========== UPDATE FUNCTIONS ==========
+        function updatePrimaryChart(data) {
+            if (!data || !data.datetime_labels) return;
+
+            const dates = data.datetime_labels.map(dt => new Date(dt));
+
+            primaryChart.data.labels = dates;
+            primaryChart.data.datasets[0].data = data.max;
+            primaryChart.data.datasets[1].data = data.avg;
+            primaryChart.data.datasets[2].data = data.min;
+
+            // Add alert points
+            if (data.alerts && data.alerts.datetimes) {
+                const alertPoints = data.alerts.datetimes.map((dt, i) => ({
+                    x: new Date(dt),
+                    y: data.alerts.values[i]
+                }));
+                primaryChart.data.datasets[3].data = alertPoints;
+            }
+
+            if (data.frequency) {
+                document.getElementById('freqBadgePrimary').textContent = data.frequency.toFixed(1) + ' Hz';
+            } else {
+                document.getElementById('freqBadgePrimary').textContent = '-- Hz';
+            }
+
+            applyChartTimeBounds(primaryChart);
+            primaryChart.update();
+
+            // Update predictive trend arrow
+            const _latestAvgP = data.avg && data.avg.length > 0 ? data.avg[data.avg.length - 1] : null;
+            if (_latestAvgP !== null) {
+                trendBufferPrimary.push(_latestAvgP);
+                if (trendBufferPrimary.length > TREND_BUFFER_SIZE) trendBufferPrimary.shift();
+            }
+            const _overThreshP = thresholds && thresholds.z_axis && thresholds.z_axis[currentMetric]
+                ? thresholds.z_axis[currentMetric].over_positive : null;
+            updateTrendBadge('trendBadgePrimary', trendBufferPrimary, _overThreshP);
+        }
+
+        function updateSecondaryChart(data) {
+            if (!data || !data.datetime_labels) return;
+
+            const dates = data.datetime_labels.map(dt => new Date(dt));
+
+            secondaryChart.data.labels = dates;
+            secondaryChart.data.datasets[0].data = data.max;
+            secondaryChart.data.datasets[1].data = data.avg;
+            secondaryChart.data.datasets[2].data = data.min;
+
+            if (data.frequency) {
+                document.getElementById('freqBadgeSecondary').textContent = data.frequency.toFixed(1) + ' Hz';
+            } else {
+                document.getElementById('freqBadgeSecondary').textContent = '-- Hz';
+            }
+
+            applyChartTimeBounds(secondaryChart);
+            secondaryChart.update();
+
+            // Update predictive trend arrow
+            const _latestAvgS = data.avg && data.avg.length > 0 ? data.avg[data.avg.length - 1] : null;
+            if (_latestAvgS !== null) {
+                trendBufferSecondary.push(_latestAvgS);
+                if (trendBufferSecondary.length > TREND_BUFFER_SIZE) trendBufferSecondary.shift();
+            }
+            updateTrendBadge('trendBadgeSecondary', trendBufferSecondary, null);
+        }
+
+        // ========== KPI CARD LOGIC ==========
+        function setKpiAxis(metric, axis, btn) {
+            kpiAxis[metric] = axis;
+            // Update button states within the same card
+            btn.closest('.kpi-axis-selector').querySelectorAll('.kpi-axis-btn')
+               .forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+        }
+
+        let kpiLastTimestamp = null;
+        const KPI_STALE_SECS = 30; // readings older than 30 s are stale
+
+        async function fetchKpi() {
+            try {
+                const res = await fetch('/api/latest_kpi');
+                if (!res.ok) return;
+                const kpi = await res.json();
+                renderKpi(kpi);
+                kpiLastTimestamp = kpi.timestamp || null;
+            } catch (e) { /* silent — freshness dot will go disconnected on next render */ }
+        }
+
+        function renderKpi(kpi) {
+            const now = new Date();
+            // Determine freshness
+            let ageSecs = null;
+            if (kpi.timestamp) {
+                const ts = new Date(kpi.timestamp);
+                ageSecs = (now - ts) / 1000;
+            }
+            const fresh = ageSecs !== null && ageSecs < KPI_STALE_SECS;
+            const stale = ageSecs !== null && ageSecs >= KPI_STALE_SECS;
+            const noData = ageSecs === null;
+
+            function fmt(val, decimals) {
+                if (val === null || val === undefined) return null;
+                return parseFloat(val).toFixed(decimals);
+            }
+            function setVal(elId, val, decimals) {
+                const el = document.getElementById(elId);
+                if (!el) return;
+                const formatted = fmt(val, decimals);
+                if (formatted === null) {
+                    el.textContent = '—';
+                    el.classList.add('kpi-unavailable');
+                } else {
+                    el.textContent = formatted;
+                    el.classList.remove('kpi-unavailable');
+                }
+            }
+            function setFreshness(elId, ageSecs, noData) {
+                const el = document.getElementById(elId);
+                if (!el) return;
+                const dot  = el.querySelector('.kpi-freshness-dot');
+                const txt  = el.querySelector('span:last-child');
+                el.className = 'kpi-freshness';
+                if (noData) {
+                    el.classList.add('kpi-disconnected');
+                    txt.textContent = 'No data received';
+                } else if (ageSecs >= KPI_STALE_SECS) {
+                    el.classList.add('kpi-stale');
+                    const mins = Math.floor(ageSecs / 60);
+                    txt.textContent = mins > 0 ? `Last seen ${mins}m ago` : `${Math.round(ageSecs)}s ago (stale)`;
+                } else {
+                    const secs = Math.round(ageSecs);
+                    txt.textContent = secs < 5 ? 'Live' : `Updated ${secs}s ago`;
+                }
+            }
+
+            // Displacement card
+            const dAxis = kpiAxis.displacement;
+            const d = kpi.displacement && kpi.displacement[dAxis] ? kpi.displacement[dAxis] : {};
+            setVal('kpiDispPeak', d.peak, 4);
+            setVal('kpiDispP2P',  d.p2p,  4);
+            setFreshness('kpiFreshnessDisp', ageSecs, noData);
+
+            // Velocity card
+            const vAxis = kpiAxis.velocity;
+            const v = kpi.velocity && kpi.velocity[vAxis] ? kpi.velocity[vAxis] : {};
+            setVal('kpiVelPeak', v.peak, 4);
+            setVal('kpiVelP2P',  v.p2p,  4);
+            setFreshness('kpiFreshnessVel', ageSecs, noData);
+
+            // Acceleration card
+            const aAxis = kpiAxis.acceleration;
+            const a = kpi.acceleration && kpi.acceleration[aAxis] ? kpi.acceleration[aAxis] : {};
+            setVal('kpiAccPeak', a.peak, 3);
+            setVal('kpiAccP2P',  a.p2p,  3);
+            setFreshness('kpiFreshnessAcc', ageSecs, noData);
+        }
+
+
+        // ========== THRESHOLD LINES ==========
+        function updateThresholdLines(metric) {
+            if (!thresholds) return;
+            // Correct path: thresholds.z_axis[metric], NOT thresholds[metric]
+            const thresh = thresholds.z_axis && thresholds.z_axis[metric];
+            if (!thresh) return;
+            const thresholdLines = getThresholdLines(metric);
+            
+            // Update primary threshold line positions
+            if (thresholdLines) {
+                primaryChart.options.plugins.annotation.annotations.over_pos.yMin = thresholdLines.over_positive;
+                primaryChart.options.plugins.annotation.annotations.over_pos.yMax = thresholdLines.over_positive;
+                
+                primaryChart.options.plugins.annotation.annotations.over_neg.yMin = thresholdLines.over_negative;
+                primaryChart.options.plugins.annotation.annotations.over_neg.yMax = thresholdLines.over_negative;
+            }
+
+            primaryChart.update('none');
+            secondaryChart.update('none');
+        }
+
+        // ========== USER INTERACTIONS ==========
+        function selectMetric(metric) {
+            currentMetric = metric;
+            updateThresholdLines(metric);
+            requestGraphData();
+        }
+
+        // ========== DATA REQUESTS ==========
+        function requestGraphData() {
+            // Primary chart (Acceleration Trend): via Socket.IO
+            const reqDataPrimary = { axis: 'Z', metric: currentMetric };
+            if (filterStart && filterEnd) {
+                reqDataPrimary.start_time = filterStart;
+                reqDataPrimary.end_time   = filterEnd;
+            } else {
+                reqDataPrimary.minutes = filterMinutes;
+            }
+            socket.emit('request_axis_data', reqDataPrimary);
+
+            // Secondary chart (Displacement Trend): via REST to avoid axis:'Z' collision
+            fetchDisplacementChart();
+        }
+
+        async function fetchDisplacementChart() {
+            try {
+                let url = '/api/axis_data?axis=Z&metric=displacement';
+                if (filterStart && filterEnd) {
+                    url += `&start_time=${filterStart}&end_time=${filterEnd}`;
+                } else {
+                    url += `&minutes=${filterMinutes}`;
+                }
+                const res = await fetch(url);
+                if (!res.ok) return;
+                const data = await res.json();
+                if (data && !data.error) updateSecondaryChart(data);
+            } catch (e) { console.warn('[DISP CHART]', e); }
+        }
+
+        // ========== DATE FUNCTIONS ==========
+        async function loadAvailableDates() {
+            try {
+                const response = await fetch('/api/available-dates');
+                const data = await response.json();
+                
+                const select = document.getElementById('dateSelect');
+                
+                if (data.success && data.dates && data.dates.length > 0) {
+                    select.innerHTML = '';
+                    
+                    // Add "Live" option (default)
+                    const liveOption = document.createElement('option');
+                    liveOption.value = '';
+                    liveOption.textContent = '🔴 Latest (Live)';
+                    select.appendChild(liveOption);
+                    
+                    // Add all dates
+                    data.dates.forEach(date => {
+                        const option = document.createElement('option');
+                        option.value = date;
+                        option.textContent = '📅 ' + date;
+                        select.appendChild(option);
+                    });
+                    
+                    console.log(`[DATES] Loaded ${data.dates.length} dates`);
+                } else {
+                    select.innerHTML = '<option value="">🔴 Live (no history)</option>';
+                }
+            } catch (error) {
+                console.error('[DATES] Error loading:', error);
+                document.getElementById('dateSelect').innerHTML = '<option value="">🔴 Live</option>';
+            }
+        }
+
+        let filterMode = 'live';
+        let filterStart = null;
+        let filterEnd = null;
+        // On cloud: always locked to 10 minutes. On local: controlled by the dropdown.
+        let filterMinutes = 10;
+        const IS_CLOUD = "{{ 'true' if is_cloud else 'false' }}" === "true";
+        
+        function setFilterMode(mode) {
+            filterMode = mode;
+            document.querySelectorAll('.filter-tab').forEach(btn => btn.classList.remove('active'));
+            document.querySelector(`.filter-tab[data-mode="${mode}"]`).classList.add('active');
+            
+            document.querySelectorAll('.filter-content').forEach(content => content.classList.remove('active'));
+            document.getElementById(`filter-content-${mode}`).classList.add('active');
+            
+            if (mode === 'live') {
+                applyFilter();
+            }
+        }
+        
+        function applyFilter() {
+            if (filterMode === 'live') {
+                // Cloud is locked to last 10 minutes only — no dropdown exists
+                filterMinutes = IS_CLOUD ? 10 : (parseInt(document.getElementById('liveMinutesSelect').value) || 10);
+                filterStart = null;
+                filterEnd = null;
+            } else if (filterMode === 'day') {
+                const dateVal = document.getElementById('dateSelect').value;
+                const startVal = document.getElementById('dayStartTime').value;
+                const endVal = document.getElementById('dayEndTime').value;
+                if (!dateVal) return alert('Please select a date');
+                
+                let startStr = `${dateVal}T${startVal || '00:00'}:00`;
+                let endStr = `${dateVal}T${endVal || '23:59'}:59`;
+                filterStart = new Date(startStr).getTime() / 1000;
+                filterEnd = new Date(endStr).getTime() / 1000;
+                filterMinutes = null;
+            } else if (filterMode === 'custom') {
+                const startVal = document.getElementById('customStart').value;
+                const endVal = document.getElementById('customEnd').value;
+                if (!startVal || !endVal) return alert('Please select both start and end times');
+                
+                filterStart = new Date(startVal).getTime() / 1000;
+                filterEnd = new Date(endVal).getTime() / 1000;
+                filterMinutes = null;
+            }
+            
+            console.log(`[FILTER] mode=${filterMode}, mins=${filterMinutes}, start=${filterStart}, end=${filterEnd}`);
+            requestGraphData();
+        }
+
+        async function fetchStatus() {
+            try {
+                const response = await fetch('/api/latest_status');
+                const status = await response.json();
+
+                if (status.status) {
+                    document.getElementById('currentStatus').textContent = status.status;
+                }
+                if (status.magnitude) {
+                    document.getElementById('currentMagnitude').textContent = 
+                        parseFloat(status.magnitude).toFixed(3) + ' m/s²';
+                }
+                if (status.frequency) {
+                    document.getElementById('currentFrequency').textContent = 
+                        parseFloat(status.frequency).toFixed(1) + ' Hz';
+                }
+                if (status.timestamp) {
+                    const statusDate = new Date(status.timestamp.replace(' ', 'T') + 'Z');
+                    document.getElementById('lastUpdate').textContent = statusDate.toLocaleTimeString([], { hour12: false });
+                }
+                if (status.ai_confidence !== undefined && status.ai_confidence !== null) {
+                    const conf = parseFloat(status.ai_confidence);
+                    updateGauge(conf);
+                    healthAiBuffer.push(conf);
+                    if (healthAiBuffer.length > TREND_BUFFER_SIZE) healthAiBuffer.shift();
+                    updateHealthScore();
+                } else {
+                    updateGauge(null);
+                }
+
+                if (status.alert) {
+                    document.getElementById('alertInfo').textContent = 
+                        `🔴 ${status.alert_type || 'Threshold Exceeded'} | Z: ${parseFloat(status.magnitude || 0).toFixed(2)} m/s²`;
+                    document.getElementById('alertInfo').classList.remove('no-alert');
+                    document.getElementById('statusBar').classList.add('alert-active');
+                } else {
+                    document.getElementById('alertInfo').textContent = 'No alerts';
+                    document.getElementById('alertInfo').classList.add('no-alert');
+                    document.getElementById('statusBar').classList.remove('alert-active');
+                }
+            } catch (error) {
+                console.error('Error fetching status:', error);
+            }
+        }
+
+        // ========== SOCKET EVENTS ==========
+        socket.on('connect', () => {
+            console.log('Connected to server');
+            document.getElementById('connectionBadge').className = 'connection-badge connected';
+            document.getElementById('connectionText').textContent = 'Live';
+
+            loadThresholds();
+            if (!IS_CLOUD) loadAvailableDates();  // Cloud has no date picker
+            requestGraphData();
+            fetchStatus();
+        });
+
+        socket.on('disconnect', () => {
+            console.log('Disconnected');
+            document.getElementById('connectionBadge').className = 'connection-badge disconnected';
+            document.getElementById('connectionText').textContent = 'Offline';
+        });
+
+        socket.on('axis_data', (data) => {
+            // Primary chart only — secondary (displacement) uses REST via fetchDisplacementChart()
+            if (data.error) {
+                const emptyData = { datetime_labels: [], max: [], min: [], avg: [], over_positive: [], under_positive: [], over_negative: [], under_negative: [] };
+                updatePrimaryChart(emptyData);
+                return;
+            }
+            updatePrimaryChart(data);
+        });
+
+        socket.on('data_update', () => {
+            requestGraphData();
+            fetchStatus();
+        });
+
+        socket.on('alert_notification', (alert) => {
+            console.warn('🚨 ALERT:', alert.alert_type, 'at', alert.timestamp);
+            const statusBar = document.getElementById('statusBar');
+            statusBar.classList.add('alert-active');
+            
+            const alertTime = new Date(alert.timestamp.replace(' ', 'T') + 'Z').toLocaleTimeString([], { hour12: false });
+            let alertText = `🔴 ${alert.alert_type} at ${alertTime} | ${alert.axis}: ${parseFloat(alert.magnitude).toFixed(2)} m/s²`;
+            if (alert.ai_confidence) {
+                alertText += ` | AI Conf: ${parseFloat(alert.ai_confidence).toFixed(1)}%`;
+            }
+            document.getElementById('alertInfo').textContent = alertText;
+            document.getElementById('alertInfo').classList.remove('no-alert');
+
+            // Increment anomaly badge counter
+            sessionAnomalyCount++;
+            healthAlertCount++;
+            const _badge = document.getElementById('anomalyBadge');
+            if (_badge) { _badge.textContent = sessionAnomalyCount; _badge.classList.add('visible'); }
+            updateHealthScore();
+
+            requestGraphData();
+            fetchStatus();
+        });
+
+        // ========== INITIALIZATION ==========
+        document.addEventListener('DOMContentLoaded', () => {
+            initCharts();
+            initTheme();
+            updateThresholdLines(currentMetric);
+            loadAvailableDates();
+
+            // Primary chart (acceleration) — socket-driven, polled every 5s
+            requestGraphData();
+            setInterval(requestGraphData, 5000);
+
+            // Secondary chart (displacement) — REST-driven, polled every 5s
+            fetchDisplacementChart();
+            setInterval(fetchDisplacementChart, 5000);
+
+            setInterval(fetchStatus, 2000);
+
+            // KPI cards polling (every 3 s)
+            fetchKpi();
+            setInterval(fetchKpi, 3000);
+        });
+
+        // ========== AI CONFIDENCE GAUGE ==========
+        function updateGauge(confidence) {
+            const arc  = document.getElementById('gaugeArc');
+            const text = document.getElementById('gaugeText');
+            if (!arc || !text) return;
+            const C = 100.53; // 2 * PI * 16
+            if (confidence === null || confidence === undefined || isNaN(confidence)) {
+                arc.style.strokeDashoffset = C;
+                text.textContent = '--';
+                arc.style.stroke = '#475569';
+                arc.style.filter = '';
+                return;
+            }
+            const pct    = Math.min(100, Math.max(0, confidence));
+            const offset = C - (pct / 100) * C;
+            arc.style.strokeDashoffset = offset;
+            text.textContent = pct.toFixed(0) + '%';
+            if (pct > 97) {
+                arc.style.stroke  = '#ef4444';
+                arc.style.filter  = 'drop-shadow(0 0 5px #ef4444)';
+            } else if (pct > 80) {
+                arc.style.stroke  = '#f97316';
+                arc.style.filter  = '';
+            } else if (pct > 50) {
+                arc.style.stroke  = '#f59e0b';
+                arc.style.filter  = '';
+            } else {
+                arc.style.stroke  = '#10b981';
+                arc.style.filter  = '';
+            }
+        }
+
+        // ========== HEALTH SCORE KPI ==========
+        function updateHealthScore() {
+            // AI Safety: 100 - avg(recent confidence readings)
+            // If the anomaly model is not active (no ai_confidence from the server),
+            // aiScore stays null and the score is based on alerts only.
+            const aiAvailable = healthAiBuffer.length > 0;
+            let aiScore = null;
+            if (aiAvailable) {
+                const avgConf = healthAiBuffer.reduce((a,b) => a + b, 0) / healthAiBuffer.length;
+                aiScore = Math.max(0, 100 - avgConf);
+            }
+            // Alert Penalty: -10 per alert, min 0
+            const alertScore = Math.max(0, 100 - healthAlertCount * 10);
+            // Threshold safety — proxy from AI score (alert score when AI is off)
+            const threshScore = aiAvailable
+                ? Math.min(100, Math.round(aiScore * 0.8 + 20))
+                : alertScore;
+            // Composite weighted average
+            const composite = aiAvailable
+                ? Math.round(aiScore * 0.55 + alertScore * 0.3 + threshScore * 0.15)
+                : Math.round(alertScore * 0.7 + threshScore * 0.3);
+            const score = Math.min(100, Math.max(0, composite));
+
+            const circle     = document.getElementById('healthCircle');
+            const subtitle   = document.getElementById('healthSubtitle');
+            const statusText = document.getElementById('healthStatusText');
+            if (!circle) return;
+
+            circle.textContent = score;
+            if (score >= 80) {
+                circle.className   = 'health-score-circle health-score-good';
+                subtitle.textContent = 'Operating normally';
+                statusText.textContent = 'Healthy';
+                statusText.className   = 'health-status-text health-status-good';
+            } else if (score >= 50) {
+                circle.className   = 'health-score-circle health-score-warn';
+                subtitle.textContent = 'Monitor closely';
+                statusText.textContent = 'Warning';
+                statusText.className   = 'health-status-text health-status-warn';
+            } else {
+                circle.className   = 'health-score-circle health-score-bad';
+                subtitle.textContent = 'Attention required';
+                statusText.textContent = 'Critical';
+                statusText.className   = 'health-status-text health-status-bad';
+            }
+            if (aiAvailable) {
+                const aiColor = aiScore >= 80 ? '#10b981' : aiScore >= 50 ? '#f59e0b' : '#ef4444';
+                _setKpi('kpiAiBar', 'kpiAiVal', Math.round(aiScore), aiColor);
+            } else {
+                _setKpi('kpiAiBar', 'kpiAiVal', 0, '#475569', 'Not active');
+            }
+            const alertColor  = alertScore >= 80 ? '#10b981' : alertScore >= 50 ? '#f59e0b' : '#ef4444';
+            const threshColor = threshScore>= 80 ? '#10b981' : threshScore>= 50 ? '#f59e0b' : '#ef4444';
+            _setKpi('kpiAlertBar', 'kpiAlertVal', alertScore,             alertColor, healthAlertCount + ' alerts');
+            _setKpi('kpiThreshBar','kpiThreshVal',threshScore,            threshColor);
+        }
+        function _setKpi(barId, valId, pct, color, label) {
+            const bar = document.getElementById(barId);
+            const val = document.getElementById(valId);
+            if (!bar || !val) return;
+            bar.style.width      = pct + '%';
+            bar.style.background = color;
+            val.style.color      = color;
+            val.textContent      = label !== undefined ? label : pct + '%';
+        }
+
+        // ========== PREDICTIVE TREND ARROW ==========
+        function _linearSlope(buf) {
+            const n = buf.length;
+            if (n < 3) return 0;
+            let sx=0, sy=0, sxy=0, sx2=0;
+            for (let i=0; i<n; i++) { sx+=i; sy+=buf[i]; sxy+=i*buf[i]; sx2+=i*i; }
+            const d = n*sx2 - sx*sx;
+            return d === 0 ? 0 : (n*sxy - sx*sy) / d;
+        }
+        function updateTrendBadge(badgeId, buffer, overThreshold) {
+            const badge = document.getElementById(badgeId);
+            if (!badge) return;
+            if (buffer.length < 4) { badge.style.display = 'none'; return; }
+            badge.style.display = 'inline-block';
+            const slope   = _linearSlope(buffer);
+            const current = buffer[buffer.length - 1];
+            const STABLE  = 0.015; // per data-point threshold
+            if (Math.abs(slope) < STABLE) {
+                badge.textContent = '→ Stable';
+                badge.className   = 'trend-badge trend-stable';
+            } else if (slope < 0) {
+                badge.textContent = '↓ Improving';
+                badge.className   = 'trend-badge trend-good';
+            } else {
+                if (overThreshold !== null && overThreshold !== undefined) {
+                    const gap = overThreshold - current;
+                    if (gap > 0 && slope > 0) {
+                        const mins = Math.round((gap / slope * 5) / 60); // ~5s per point
+                        if (mins <= 1) {
+                            badge.textContent = '⚠️ Threshold imminent';
+                            badge.className   = 'trend-badge trend-danger';
+                        } else if (mins < 5) {
+                            badge.textContent = `⚠️ ~${mins} min to OVER`;
+                            badge.className   = 'trend-badge trend-danger';
+                        } else if (mins < 20) {
+                            badge.textContent = `↑ ~${mins} min to OVER`;
+                            badge.className   = 'trend-badge trend-warn';
+                        } else {
+                            badge.textContent = '↑ Rising';
+                            badge.className   = 'trend-badge trend-warn';
+                        }
+                    } else {
+                        badge.textContent = '↑ Rising';
+                        badge.className   = 'trend-badge trend-warn';
+                    }
+                } else {
+                    badge.textContent = '↑ Rising';
+                    badge.className   = 'trend-badge trend-warn';
+                }
+            }
+        }
+
+        // ========== DARK / LIGHT THEME TOGGLE ==========
+        function toggleTheme() {
+            const html    = document.documentElement;
+            const isLight = html.getAttribute('data-theme') === 'light';
+            const next    = isLight ? 'dark' : 'light';
+            html.setAttribute('data-theme', next);
+            const btn = document.getElementById('themeToggleBtn');
+            if (btn) btn.textContent = next === 'light' ? '☀️' : '🌙';
+            localStorage.setItem('cyrusw-theme', next);
+        }
+        function initTheme() {
+            const saved = localStorage.getItem('cyrusw-theme') || 'dark';
+            document.documentElement.setAttribute('data-theme', saved);
+            const btn = document.getElementById('themeToggleBtn');
+            if (btn) btn.textContent = saved === 'light' ? '☀️' : '🌙';
+        }
+    </script>
+</body>
+</html>
+<style>
+.enlarged-chart {
+    position: fixed !important;
+    top: 5% !important;
+    left: 5% !important;
+    width: 90vw !important;
+    height: 90vh !important;
+    z-index: 9999 !important;
+    background: #1e293b !important;
+    padding: 20px !important;
+    border-radius: 12px !important;
+    box-shadow: 0 0 50px rgba(0,0,0,0.8) !important;
+}
+.chart-overlay {
+    position: fixed;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background: rgba(0,0,0,0.7);
+    z-index: 9998;
+    display: none;
+}
+.chart-overlay.active {
+    display: block;
+}
+</style>
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+    const overlay = document.createElement('div');
+    overlay.className = 'chart-overlay';
+    document.body.appendChild(overlay);
+
+    let activeEnlarged = null;
+    let placeholder = null;
+
+    function toggleEnlarge(element) {
+        if (activeEnlarged === element) {
+            element.classList.remove('enlarged-chart');
+            overlay.classList.remove('active');
+            activeEnlarged = null;
+            if (placeholder) {
+                placeholder.replaceWith(element);
+                placeholder = null;
+            }
+        } else {
+            if (activeEnlarged) {
+                activeEnlarged.classList.remove('enlarged-chart');
+                if (placeholder) {
+                    placeholder.replaceWith(activeEnlarged);
+                }
+            }
+            placeholder = document.createElement('div');
+            placeholder.className = element.className;
+            placeholder.style.width = element.offsetWidth + 'px';
+            placeholder.style.height = element.offsetHeight + 'px';
+            placeholder.style.visibility = 'hidden';
+            
+            element.parentNode.insertBefore(placeholder, element);
+            document.body.appendChild(element);
+
+            element.classList.add('enlarged-chart');
+            overlay.classList.add('active');
+            activeEnlarged = element;
+        }
+        
+        setTimeout(() => {
+            Object.values(Chart.instances).forEach(c => c.resize());
+        }, 50);
+    }
+
+    overlay.addEventListener('click', () => {
+        if (activeEnlarged) toggleEnlarge(activeEnlarged);
+    });
+
+    document.querySelectorAll('.graph-column, .waveform-box').forEach(box => {
+        box.addEventListener('dblclick', function() {
+            toggleEnlarge(this);
+            window.getSelection().removeAllRanges();
+        });
+        box.style.cursor = 'pointer';
+        box.title = 'Double click to enlarge';
+    });
+});
+</script>
+
+<style>
+.waveform-box, .graph-column {
+    overflow: hidden;
+}
+.enlarged-chart .waveform-chart,
+.enlarged-chart .chart-wrapper {
+    height: calc(100% - 40px) !important;
+    min-height: 0 !important;
+}
+</style>
