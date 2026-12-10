@@ -25,6 +25,7 @@ except ImportError:
 
 import copy
 import csv
+import hmac
 import io
 import os
 import threading
@@ -34,6 +35,7 @@ from threading import Lock
 
 try:
     from dotenv import load_dotenv
+    load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
     load_dotenv()
 except ImportError:
     pass
@@ -45,9 +47,10 @@ from flask_socketio import SocketIO, emit
 import db
 from vibration_common import (
     CSV_HEADERS,
-    THRESHOLDS,
-    check_threshold_violation,
+    get_empty_thresholds,
+    apply_threshold_payload,
     evaluate_parsed_thresholds,
+    evaluate_parsed_thresholds_detailed,
     _parse_teensy_string,
     epoch_from_filename,
     parsed_to_csv_row,
@@ -59,6 +62,7 @@ STATIC_DIR = os.path.join(BASE_DIR, "static")
 TEMPLATE_DIR = os.path.join(BASE_DIR, "templates")
 EVENTS_DIR = os.path.join(BASE_DIR, "events")
 ESP32_API_KEY = os.environ.get("ESP32_API_KEY", "").strip()
+ADMIN_KEY = os.environ.get("ADMIN_KEY", "").strip()
 
 os.makedirs(STATIC_DIR, exist_ok=True)
 os.makedirs(TEMPLATE_DIR, exist_ok=True)
@@ -121,6 +125,13 @@ _clients_lock = Lock()
 _axis_data_cache = {}
 _cache_lock = Lock()
 
+thresh_lock = Lock()
+THRESHOLDS = get_empty_thresholds()
+_thresholds_updated_at = 0.0
+_latest_info = None
+_last_auto_event_time = {}
+_auto_event_lock = Lock()
+
 
 def _spawn_bg(fn, *args, **kwargs):
     if GEVENT_AVAILABLE and gevent is not None:
@@ -155,10 +166,43 @@ def _acc_kpi_pair(max_v, min_v):
     return None, None
 
 
+def _check_admin_auth():
+    """Verify ADMIN_KEY from X-Admin-Key header or JSON admin_key field."""
+    if not ADMIN_KEY:
+        return False, 403, "ADMIN_KEY is not configured on the server."
+    provided = request.headers.get("X-Admin-Key", "").strip()
+    if not provided and request.is_json:
+        body = request.get_json(silent=True) or {}
+        provided = str(body.get("admin_key", "")).strip()
+    if not provided or not hmac.compare_digest(provided, ADMIN_KEY):
+        return False, 401, "Invalid or missing Admin Key."
+    return True, 200, "Authorized"
+
+
+def _trigger_auto_event(fault_type: str, event_meta: dict = None, cooldown_secs: int = 60):
+    now = time.time()
+    with _auto_event_lock:
+        if now - _last_auto_event_time.get(fault_type, 0.0) < cooldown_secs:
+            return
+        _last_auto_event_time[fault_type] = now
+
+    def _worker():
+        ok, msg = extract_and_save_event(fault_type, event_meta=event_meta, allow_empty=True)
+        if ok:
+            socketio.emit("event_logged", {
+                "fault_type": fault_type,
+                "message": msg,
+                "timestamp": (event_meta or {}).get("event_time"),
+            })
+
+    _spawn_bg(_worker)
+
+
 def _apply_kpi_info(info: dict, emit_sockets: bool = True) -> bool:
     """Update latest_kpi and latest_status from a fetch_latest_kpi_from_all_dbs() dict."""
-    global _last_seen_epoch, _last_data_received_ts
+    global _last_seen_epoch, _last_data_received_ts, _latest_info
 
+    _latest_info = dict(info)
     epoch_t = float(info["time_sec"])
     is_new = epoch_t > _last_seen_epoch
     if is_new:
@@ -196,21 +240,12 @@ def _apply_kpi_info(info: dict, emit_sockets: bool = True) -> bool:
         )
 
     max_az = float(info["max_az"]) if info.get("max_az") is not None else 0.0
-    max_ax = float(info["max_ax"]) if info.get("max_ax") is not None else None
-    max_ay = float(info["max_ay"]) if info.get("max_ay") is not None else None
     top_freq = float(info["fft1_freq"]) if info.get("fft1_freq") is not None else 0.0
 
-    violation, axis_name, mag = None, None, max_az
-    for ax_label, ax_key, val in [
-        ("Z", "z_axis", max_az),
-        ("X", "x_axis", max_ax),
-        ("Y", "y_axis", max_ay),
-    ]:
-        if val is not None:
-            v = check_threshold_violation(val, THRESHOLDS[ax_key]["acceleration"])
-            if v:
-                violation, axis_name, mag = v, ax_label, val
-                break
+    with thresh_lock:
+        thresh_snap = copy.deepcopy(THRESHOLDS)
+
+    violation = evaluate_parsed_thresholds_detailed(info, thresh_snap)
 
     with status_lock:
         latest_status["timestamp"] = ts_display
@@ -218,9 +253,9 @@ def _apply_kpi_info(info: dict, emit_sockets: bool = True) -> bool:
         latest_status["frequency"] = top_freq
         latest_status["db_connected"] = _db_connected
         if violation:
-            latest_status["status"] = f"{violation} Threshold"
+            latest_status["status"] = f"{violation['level']} Threshold"
             latest_status["alert"] = True
-            latest_status["alert_type"] = f"{axis_name}-Axis {violation} Threshold"
+            latest_status["alert_type"] = violation["fault_type"]
             latest_status["alert_time"] = ts_display
         else:
             latest_status["status"] = "Normal"
@@ -228,16 +263,49 @@ def _apply_kpi_info(info: dict, emit_sockets: bool = True) -> bool:
             latest_status["alert_type"] = None
 
     if is_new and emit_sockets and violation:
+        event_meta = {
+            "axis": violation["axis"],
+            "metric": violation["metric"],
+            "threshold_level": violation["level"],
+            "threshold_value": violation["threshold_value"],
+            "measured_value": violation["measured_value"],
+            "event_time": ts_iso,
+        }
         socketio.emit(
             "alert_notification",
             {
-                "alert_type": f"{axis_name}-Axis {violation} Threshold",
+                "alert_type": violation["fault_type"],
                 "timestamp": ts_display,
-                "magnitude": mag,
-                "axis": axis_name,
+                "magnitude": violation["measured_value"],
+                "axis": violation["axis"],
+                "metric": violation["metric"],
+                "threshold_level": violation["level"],
+                "threshold_value": violation["threshold_value"],
             },
         )
+        _trigger_auto_event(violation["fault_type"], event_meta=event_meta)
     return is_new
+
+
+def _recheck_latest_status_thresholds():
+    if _latest_info is not None:
+        _apply_kpi_info(_latest_info, emit_sockets=False)
+
+
+def _load_thresholds_from_db() -> bool:
+    global _thresholds_updated_at, _db_connected
+    if not db.is_configured():
+        return False
+    db_thresh, db_ts = db.load_thresholds()
+    _db_connected = True
+    if db_thresh is not None and db_ts > _thresholds_updated_at:
+        with thresh_lock:
+            apply_threshold_payload(THRESHOLDS, db_thresh)
+            _thresholds_updated_at = db_ts
+        _clear_axis_cache()
+        _recheck_latest_status_thresholds()
+        return True
+    return False
 
 
 # ================= NEON SYNC & BACKGROUND WATCHER =================
@@ -282,6 +350,11 @@ def _init_db_and_start_watcher():
         _db_connected = False
         print(f"[CLOUD WARNING] Neon init failed: {e} — watcher will retry.", flush=True)
 
+    try:
+        _load_thresholds_from_db()
+    except Exception as e:
+        print(f"[CLOUD WARNING] Initial threshold load failed: {e}", flush=True)
+
     _sync_latest_from_db(force=True, emit_sockets=False)
 
     while True:
@@ -305,6 +378,15 @@ def _init_db_and_start_watcher():
 
             if _sync_latest_from_db(force=True):
                 socketio.emit("data_update", {"type": "db_sync"})
+
+            if _load_thresholds_from_db():
+                with thresh_lock:
+                    payload = copy.deepcopy(THRESHOLDS)
+                    ts = _thresholds_updated_at
+                payload["configured"] = ts > 0.0
+                payload["updated_at"] = ts
+                payload["admin_required"] = True
+                socketio.emit("thresholds_updated", payload)
         except Exception as err:
             print(f"[CLOUD WATCHER WARN] {err}", flush=True)
 
@@ -518,13 +600,64 @@ def api_latest_kpi():
         return jsonify(copy.deepcopy(latest_kpi))
 
 
-@app.route("/api/thresholds")
+@app.route("/api/admin/verify", methods=["POST"])
+def api_admin_verify():
+    ok, code, msg = _check_admin_auth()
+    return jsonify({"authorized": ok, "message": msg}), code
+
+
+@app.route("/api/thresholds", methods=["GET", "POST"])
 def api_thresholds():
-    return jsonify(THRESHOLDS)
+    global _thresholds_updated_at
+    if request.method == "POST":
+        ok, code, msg = _check_admin_auth()
+        if not ok:
+            return jsonify({"status": "error", "message": msg}), code
+
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({"status": "error", "message": "Expected JSON object"}), 400
+
+        with thresh_lock:
+            apply_threshold_payload(THRESHOLDS, data)
+            snap = copy.deepcopy(THRESHOLDS)
+
+        ts = db.save_thresholds(snap) if db.is_configured() else time.time()
+        if ts <= 0.0:
+            ts = time.time()
+        _thresholds_updated_at = ts
+        _clear_axis_cache()
+        _recheck_latest_status_thresholds()
+
+        payload = copy.deepcopy(snap)
+        payload["configured"] = True
+        payload["updated_at"] = ts
+        payload["admin_required"] = True
+        payload["admin_configured"] = bool(ADMIN_KEY)
+        socketio.emit("thresholds_updated", payload)
+        return jsonify({"status": "saved", "thresholds": payload}), 200
+
+    try:
+        _load_thresholds_from_db()
+    except Exception as e:
+        print(f"[CLOUD THRESHOLDS WARN] {e}", flush=True)
+
+    with thresh_lock:
+        payload = copy.deepcopy(THRESHOLDS)
+        ts = _thresholds_updated_at
+    payload["configured"] = ts > 0.0
+    payload["updated_at"] = ts
+    payload["admin_required"] = True
+    payload["admin_configured"] = bool(ADMIN_KEY)
+    return jsonify(payload)
 
 
 @app.route("/api/log_event", methods=["POST"])
 def api_log_event():
+    ok, code, msg = _check_admin_auth()
+    if not ok:
+        return jsonify({"status": "error", "message": msg}), code
+
     data = request.get_json(silent=True) or {}
     if "fault_type" not in data:
         return jsonify({"error": "fault_type is required"}), 400

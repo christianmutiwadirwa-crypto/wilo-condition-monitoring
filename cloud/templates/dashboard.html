@@ -1536,6 +1536,9 @@
         
         <!-- EVENT LOGGING & LIBRARY -->
         <div class="control-group event-actions" style="margin-left: auto;">
+            <button class="library-btn" id="adminThresholdsBtn" onclick="openThresholdsModal()">
+                Thresholds
+            </button>
             <button class="library-btn" onclick="openEventsModal()">
                 <i class="fas fa-folder-open"></i> Event Library
             </button>
@@ -1725,6 +1728,56 @@
         </div>
     </div>
 
+    <!-- ADMIN THRESHOLDS MODAL -->
+    <div id="thresholdsModal" class="modal">
+        <div class="modal-content" style="max-width: 780px; margin: 5% auto;">
+            <div class="modal-header">
+                <h2 style="margin: 0; font-size: 1.35rem; display: flex; align-items: center; gap: 10px;">
+                    Threshold Configuration <span id="threshLockBadge" style="font-size: 0.75rem; padding: 3px 9px; border-radius: 999px; background: rgba(148,163,184,0.2); color: #94a3b8;">Locked</span>
+                </h2>
+                <span class="close-modal" onclick="closeThresholdsModal()">&times;</span>
+            </div>
+
+            <div id="adminAuthSection" style="display: none; margin-bottom: 16px;">
+                <p style="font-size: 0.9rem; color: #94a3b8; margin-bottom: 10px;">
+                    Enter the server <strong>ADMIN_KEY</strong> to modify thresholds or log events.
+                </p>
+                <div style="display: flex; gap: 10px; align-items: center;">
+                    <input type="password" id="adminKeyInput" class="custom-input" placeholder="Admin Key" style="flex: 1; padding: 9px 12px;" onkeydown="if(event.key==='Enter') verifyAdminKey()">
+                    <button class="apply-btn" style="padding: 9px 16px;" onclick="verifyAdminKey()">Unlock</button>
+                </div>
+                <div id="adminAuthError" style="color: #f87171; font-size: 0.85rem; margin-top: 8px;"></div>
+            </div>
+
+            <div id="threshEditorSection" style="display: none;">
+                <p style="font-size: 0.82rem; color: #94a3b8; margin-bottom: 12px;">
+                    Leave any field blank to disable that limit. Setting only upper/lower <strong>Over</strong> limits prevents false alerts when the motor is idle or mounted sideways.
+                </p>
+                <div style="overflow-x: auto;">
+                    <table class="events-table" style="font-size: 0.85rem;">
+                        <thead>
+                            <tr>
+                                <th>Axis / Metric</th>
+                                <th>Over + (Max)</th>
+                                <th>Under + (Min +)</th>
+                                <th>Under - (Max -)</th>
+                                <th>Over - (Min)</th>
+                            </tr>
+                        </thead>
+                        <tbody id="threshFormBody"></tbody>
+                    </table>
+                </div>
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 16px; gap: 10px; flex-wrap: wrap;">
+                    <div style="display: flex; gap: 8px;">
+                        <button class="library-btn" onclick="clearAllThresholdInputs()">Clear All</button>
+                        <button class="library-btn" id="lockAdminBtn" onclick="lockAdminSession()">Lock</button>
+                    </div>
+                    <button class="apply-btn" style="padding: 9px 18px;" onclick="saveThresholdsForm()">Save Thresholds</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <script>
         // ========== GLOBAL STATE ==========
         const socket = typeof io !== 'undefined' ? io() : { on: function(){}, emit: function(){} };
@@ -1748,13 +1801,20 @@
         let trendBufferSecondary = [];  // Rolling last 20 avg values — secondary axis
         const TREND_BUFFER_SIZE = 20;
 
-        // ========== THRESHOLD HELPERS ==========
+        // ========== THRESHOLD HELPERS & ADMIN MODAL ==========
+        function getAdminKey() {
+            return sessionStorage.getItem('wilo_admin_key') || '';
+        }
+
+        function setAdminKey(key) {
+            if (key) sessionStorage.setItem('wilo_admin_key', key);
+            else sessionStorage.removeItem('wilo_admin_key');
+        }
+
         async function loadThresholds() {
             try {
                 const response = await fetch('/api/thresholds');
                 thresholds = await response.json();
-                console.log('Thresholds loaded:', thresholds);
-                // Apply real threshold values to chart annotations now that they are loaded
                 updateThresholdLines(currentMetric);
             } catch (error) {
                 console.error('Failed to load thresholds:', error);
@@ -1765,7 +1825,6 @@
             if (!thresholds || !thresholds.z_axis || !thresholds.z_axis[metric]) {
                 return null;
             }
-
             const t = thresholds.z_axis[metric];
             return {
                 over_positive: t.over_positive,
@@ -1773,6 +1832,132 @@
                 under_negative: t.under_negative,
                 over_negative: t.over_negative
             };
+        }
+
+        const THRESH_ROWS = [
+            { axis: 'z_axis', metric: 'acceleration', label: 'Z-Axis Accel (m/s²)' },
+            { axis: 'x_axis', metric: 'acceleration', label: 'X-Axis Accel (m/s²)' },
+            { axis: 'y_axis', metric: 'acceleration', label: 'Y-Axis Accel (m/s²)' },
+            { axis: 'z_axis', metric: 'displacement', label: 'Z-Axis Disp (mm)' },
+            { axis: 'x_axis', metric: 'displacement', label: 'X-Axis Disp (mm)' },
+            { axis: 'y_axis', metric: 'displacement', label: 'Y-Axis Disp (mm)' },
+        ];
+
+        function renderThresholdInputs() {
+            const tbody = document.getElementById('threshFormBody');
+            if (!tbody) return;
+            const levels = ['over_positive', 'under_positive', 'under_negative', 'over_negative'];
+            tbody.innerHTML = THRESH_ROWS.map(r => {
+                const vals = (thresholds && thresholds[r.axis] && thresholds[r.axis][r.metric]) || {};
+                const cells = levels.map(lvl => {
+                    const v = vals[lvl] !== null && vals[lvl] !== undefined ? vals[lvl] : '';
+                    return `<td><input type="number" step="any" class="custom-input thresh-inp" data-axis="${r.axis}" data-metric="${r.metric}" data-level="${lvl}" value="${v}" placeholder="off" style="width:90px;"></td>`;
+                }).join('');
+                return `<tr><td style="font-weight:600;">${r.label}</td>${cells}</tr>`;
+            }).join('');
+        }
+
+        async function openThresholdsModal() {
+            await loadThresholds();
+            document.getElementById('thresholdsModal').style.display = 'block';
+            document.getElementById('adminAuthError').textContent = '';
+
+            const needsKey = thresholds && thresholds.admin_required;
+            const hasKey = Boolean(getAdminKey());
+            const badge = document.getElementById('threshLockBadge');
+            const authSec = document.getElementById('adminAuthSection');
+            const editSec = document.getElementById('threshEditorSection');
+            const lockBtn = document.getElementById('lockAdminBtn');
+
+            if (needsKey && !hasKey) {
+                badge.textContent = 'Locked';
+                badge.style.background = 'rgba(239,68,68,0.2)';
+                badge.style.color = '#f87171';
+                authSec.style.display = 'block';
+                editSec.style.display = 'none';
+                document.getElementById('adminKeyInput').focus();
+            } else {
+                badge.textContent = needsKey ? 'Admin Unlocked' : 'Local Mode';
+                badge.style.background = 'rgba(16,185,129,0.2)';
+                badge.style.color = '#34d399';
+                authSec.style.display = 'none';
+                editSec.style.display = 'block';
+                if (lockBtn) lockBtn.style.display = needsKey ? 'inline-block' : 'none';
+                renderThresholdInputs();
+            }
+        }
+
+        function closeThresholdsModal() {
+            document.getElementById('thresholdsModal').style.display = 'none';
+        }
+
+        async function verifyAdminKey() {
+            const key = document.getElementById('adminKeyInput').value.trim();
+            const errEl = document.getElementById('adminAuthError');
+            if (!key) { errEl.textContent = 'Please enter the Admin Key.'; return; }
+            try {
+                const res = await fetch('/api/admin/verify', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-Admin-Key': key },
+                    body: JSON.stringify({ admin_key: key })
+                });
+                const body = await res.json();
+                if (res.ok && body.authorized) {
+                    setAdminKey(key);
+                    document.getElementById('adminKeyInput').value = '';
+                    openThresholdsModal();
+                } else {
+                    errEl.textContent = body.message || 'Invalid Admin Key.';
+                }
+            } catch (e) {
+                errEl.textContent = 'Failed to reach server.';
+            }
+        }
+
+        function lockAdminSession() {
+            setAdminKey('');
+            openThresholdsModal();
+        }
+
+        function clearAllThresholdInputs() {
+            document.querySelectorAll('.thresh-inp').forEach(inp => { inp.value = ''; });
+        }
+
+        async function saveThresholdsForm() {
+            const payload = {};
+            document.querySelectorAll('.thresh-inp').forEach(inp => {
+                const { axis, metric, level } = inp.dataset;
+                payload[axis] = payload[axis] || {};
+                payload[axis][metric] = payload[axis][metric] || {};
+                const raw = inp.value.trim();
+                payload[axis][metric][level] = raw === '' ? null : Number(raw);
+            });
+            try {
+                const headers = { 'Content-Type': 'application/json' };
+                const key = getAdminKey();
+                if (key) headers['X-Admin-Key'] = key;
+                const res = await fetch('/api/thresholds', {
+                    method: 'POST',
+                    headers,
+                    body: JSON.stringify(payload)
+                });
+                const body = await res.json();
+                if (res.ok) {
+                    thresholds = body.thresholds;
+                    updateThresholdLines(currentMetric);
+                    fetchStatus();
+                    closeThresholdsModal();
+                    showToast('Thresholds saved and synced.', 4000);
+                } else {
+                    if (res.status === 401 || res.status === 403) {
+                        setAdminKey('');
+                        openThresholdsModal();
+                    }
+                    showToast(body.message || 'Failed to save thresholds.', 5000);
+                }
+            } catch (e) {
+                showToast('Error saving thresholds.', 5000);
+            }
         }
 
         // ========== EVENT LOGGING FUNCTIONS ==========
@@ -1798,19 +1983,25 @@
         async function logEvent(faultType) {
             showToast(`Logging event: ${faultType}...`, 3000);
             try {
+                const headers = { 'Content-Type': 'application/json' };
+                const key = getAdminKey();
+                if (key) headers['X-Admin-Key'] = key;
                 const response = await fetch('/api/log_event', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers,
                     body: JSON.stringify({ fault_type: faultType })
                 });
                 const result = await response.json();
                 if (response.ok) {
-                    showToast(`✅ Event saved: ${faultType}`, 5000);
+                    showToast(`Event saved: ${faultType}`, 5000);
+                } else if (response.status === 401 || response.status === 403) {
+                    showToast(result.message || 'Admin unlock required to log events.', 4000);
+                    openThresholdsModal();
                 } else {
-                    showToast(`❌ Error: ${result.message}`, 5000);
+                    showToast(`Error: ${result.message}`, 5000);
                 }
             } catch (err) {
-                showToast(`❌ Error connecting to server`, 5000);
+                showToast('Error connecting to server', 5000);
             }
         }
 
@@ -1850,12 +2041,12 @@
             }
         }
 
-        // Close modal when clicking outside
+        // Close modals when clicking outside
         window.onclick = function(event) {
             const modal = document.getElementById('eventsModal');
-            if (event.target == modal) {
-                closeEventsModal();
-            }
+            const tModal = document.getElementById('thresholdsModal');
+            if (event.target == modal) closeEventsModal();
+            if (event.target == tModal) closeThresholdsModal();
         }
 
 
@@ -1913,8 +2104,9 @@
                                 },
                                 over_pos: {
                                     type: 'line',
-                                    yMin: 45,
-                                    yMax: 45,
+                                    display: false,
+                                    yMin: 0,
+                                    yMax: 0,
                                     borderColor: darkColors.over,
                                     borderWidth: 2,
                                     borderDash: [5, 5],
@@ -1927,8 +2119,9 @@
                                 },
                                 over_neg: {
                                     type: 'line',
-                                    yMin: -20,
-                                    yMax: -20,
+                                    display: false,
+                                    yMin: 0,
+                                    yMax: 0,
                                     borderColor: darkColors.over,
                                     borderWidth: 2,
                                     borderDash: [5, 5],
@@ -2209,23 +2402,28 @@
 
         // ========== THRESHOLD LINES ==========
         function updateThresholdLines(metric) {
-            if (!thresholds) return;
-            // Correct path: thresholds.z_axis[metric], NOT thresholds[metric]
-            const thresh = thresholds.z_axis && thresholds.z_axis[metric];
-            if (!thresh) return;
+            if (!primaryChart || !thresholds) return;
             const thresholdLines = getThresholdLines(metric);
-            
-            // Update primary threshold line positions
-            if (thresholdLines) {
-                primaryChart.options.plugins.annotation.annotations.over_pos.yMin = thresholdLines.over_positive;
-                primaryChart.options.plugins.annotation.annotations.over_pos.yMax = thresholdLines.over_positive;
-                
-                primaryChart.options.plugins.annotation.annotations.over_neg.yMin = thresholdLines.over_negative;
-                primaryChart.options.plugins.annotation.annotations.over_neg.yMax = thresholdLines.over_negative;
+            const anns = primaryChart.options.plugins.annotation.annotations;
+
+            if (thresholdLines && thresholdLines.over_positive !== null && thresholdLines.over_positive !== undefined) {
+                anns.over_pos.display = true;
+                anns.over_pos.yMin = thresholdLines.over_positive;
+                anns.over_pos.yMax = thresholdLines.over_positive;
+            } else {
+                anns.over_pos.display = false;
+            }
+
+            if (thresholdLines && thresholdLines.over_negative !== null && thresholdLines.over_negative !== undefined) {
+                anns.over_neg.display = true;
+                anns.over_neg.yMin = thresholdLines.over_negative;
+                anns.over_neg.yMax = thresholdLines.over_negative;
+            } else {
+                anns.over_neg.display = false;
             }
 
             primaryChart.update('none');
-            secondaryChart.update('none');
+            if (secondaryChart) secondaryChart.update('none');
         }
 
         // ========== USER INTERACTIONS ==========
@@ -2427,6 +2625,12 @@
 
         socket.on('data_update', () => {
             requestGraphData();
+            fetchStatus();
+        });
+
+        socket.on('thresholds_updated', (updated) => {
+            thresholds = updated;
+            updateThresholdLines(currentMetric);
             fetchStatus();
         });
 

@@ -5,36 +5,94 @@ Used by both server.py (RPi gateway) and campus_server.py (Campus local visualiz
 
 import os
 import csv
+import copy
+import math
 from threading import Lock
 from datetime import datetime
 
 # ================= THRESHOLDS =================
-THRESHOLDS = {
+# Start empty (all None): no alerts trigger until configured by an authenticated Admin.
+EMPTY_THRESHOLDS = {
     "z_axis": {
         "acceleration": {
-            "over_positive": 45,
-            "under_positive": 6.5,
-            "under_negative": -6.5,
-            "over_negative": -20,
-        }
+            "over_positive": None,
+            "under_positive": None,
+            "under_negative": None,
+            "over_negative": None,
+        },
+        "displacement": {
+            "over_positive": None,
+            "under_positive": None,
+            "under_negative": None,
+            "over_negative": None,
+        },
     },
     "x_axis": {
         "acceleration": {
-            "over_positive": 45,
-            "under_positive": 6.5,
-            "under_negative": -6.5,
-            "over_negative": -20,
-        }
+            "over_positive": None,
+            "under_positive": None,
+            "under_negative": None,
+            "over_negative": None,
+        },
+        "displacement": {
+            "over_positive": None,
+            "under_positive": None,
+            "under_negative": None,
+            "over_negative": None,
+        },
     },
     "y_axis": {
         "acceleration": {
-            "over_positive": 45,
-            "under_positive": 6.5,
-            "under_negative": -6.5,
-            "over_negative": -20,
-        }
+            "over_positive": None,
+            "under_positive": None,
+            "under_negative": None,
+            "over_negative": None,
+        },
+        "displacement": {
+            "over_positive": None,
+            "under_positive": None,
+            "under_negative": None,
+            "over_negative": None,
+        },
     },
 }
+
+THRESHOLDS = copy.deepcopy(EMPTY_THRESHOLDS)
+
+
+def get_empty_thresholds() -> dict:
+    return copy.deepcopy(EMPTY_THRESHOLDS)
+
+
+def to_float(val):
+    """Safely convert value to finite float, or return None."""
+    if val is None or val == "":
+        return None
+    try:
+        f = float(val)
+        return f if math.isfinite(f) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def apply_threshold_payload(target: dict, payload: dict) -> dict:
+    """Safely validate and apply incoming threshold levels into target dict in-place."""
+    if not isinstance(payload, dict):
+        return target
+    for axis_key in ("z_axis", "x_axis", "y_axis"):
+        axis_in = payload.get(axis_key)
+        if not isinstance(axis_in, dict):
+            continue
+        target.setdefault(axis_key, copy.deepcopy(EMPTY_THRESHOLDS[axis_key]))
+        for metric_key in ("acceleration", "displacement"):
+            metric_in = axis_in.get(metric_key)
+            if not isinstance(metric_in, dict):
+                continue
+            target[axis_key].setdefault(metric_key, copy.deepcopy(EMPTY_THRESHOLDS[axis_key][metric_key]))
+            for lvl in ("over_positive", "under_positive", "under_negative", "over_negative"):
+                if lvl in metric_in:
+                    target[axis_key][metric_key][lvl] = to_float(metric_in.get(lvl))
+    return target
 
 # ================= CSV SCHEMA (33 columns) =================
 CSV_HEADERS = [
@@ -54,33 +112,93 @@ CSV_HEADERS = [
 
 
 def check_threshold_violation(value, thresholds):
-    """Return 'OVER' / 'UNDER' / None for a scalar value against threshold dict."""
-    if value is None:
+    """Return 'OVER' / 'UNDER' / None for a scalar value against threshold dict (handles None)."""
+    val = to_float(value)
+    if val is None or not isinstance(thresholds, dict):
         return None
-    if value > thresholds["over_positive"]:
+    over_pos = to_float(thresholds.get("over_positive"))
+    under_pos = to_float(thresholds.get("under_positive"))
+    over_neg = to_float(thresholds.get("over_negative"))
+    under_neg = to_float(thresholds.get("under_negative"))
+
+    if over_pos is not None and val > over_pos:
         return "OVER"
-    elif 0 < value < thresholds["under_positive"]:
+    if under_pos is not None and 0 < val < under_pos:
         return "UNDER"
-    elif value < thresholds["over_negative"]:
+    if over_neg is not None and val < over_neg:
         return "OVER"
-    elif thresholds["under_negative"] < value < 0:
+    if under_neg is not None and under_neg < val < 0:
         return "UNDER"
     return None
 
 
-def evaluate_parsed_thresholds(parsed: dict):
-    """Check Z, X, Y max acceleration against THRESHOLDS. Returns (alert_status, alert_axis)."""
-    for axis_key, field, label in [
-        ("z_axis", "max_az", "Z"),
-        ("x_axis", "max_ax", "X"),
-        ("y_axis", "max_ay", "Y"),
-    ]:
-        val = parsed.get(field)
-        if val is not None and axis_key in THRESHOLDS:
-            violation = check_threshold_violation(val, THRESHOLDS[axis_key]["acceleration"])
-            if violation:
-                return violation, label
+def check_threshold_violation_detail(max_val, min_val, thresholds):
+    """
+    Evaluate max_val (positive side) and min_val (negative side) against 4 threshold levels.
+    Returns (level, measured_value, threshold_value) or (None, None, None).
+    """
+    if not isinstance(thresholds, dict):
+        return None, None, None
+    mx = to_float(max_val)
+    mn = to_float(min_val)
+    over_pos = to_float(thresholds.get("over_positive"))
+    under_pos = to_float(thresholds.get("under_positive"))
+    over_neg = to_float(thresholds.get("over_negative"))
+    under_neg = to_float(thresholds.get("under_negative"))
+
+    if mx is not None and over_pos is not None and mx > over_pos:
+        return "OVER", mx, over_pos
+    if mn is not None and over_neg is not None and mn < over_neg:
+        return "OVER", mn, over_neg
+    if mx is not None and under_pos is not None and 0 < mx < under_pos:
+        return "UNDER", mx, under_pos
+    if mn is not None and under_neg is not None and under_neg < mn < 0:
+        return "UNDER", mn, under_neg
+    return None, None, None
+
+
+def evaluate_parsed_thresholds(parsed: dict, thresholds: dict = None):
+    """
+    Check Z, X, Y acceleration & displacement against thresholds.
+    Returns (alert_status, alert_axis) for backward compatibility with rpi/server.py.
+    """
+    detail = evaluate_parsed_thresholds_detailed(parsed, thresholds)
+    if detail:
+        return detail["level"], detail["axis"]
     return None, None
+
+
+def evaluate_parsed_thresholds_detailed(parsed: dict, thresholds: dict = None):
+    """
+    Check Z, X, Y acceleration and displacement against configured thresholds.
+    Returns dict {axis, metric, level, measured_value, threshold_value, fault_type} or None.
+    """
+    active = thresholds if thresholds is not None else THRESHOLDS
+    if not isinstance(active, dict):
+        return None
+
+    checks = [
+        ("z_axis", "acceleration", "Z", parsed.get("max_az"), parsed.get("min_az")),
+        ("x_axis", "acceleration", "X", parsed.get("max_ax"), parsed.get("min_ax")),
+        ("y_axis", "acceleration", "Y", parsed.get("max_ay"), parsed.get("min_ay")),
+        ("z_axis", "displacement", "Z", parsed.get("disp_peak_z_mm"), None),
+        ("x_axis", "displacement", "X", parsed.get("disp_peak_x_mm"), None),
+        ("y_axis", "displacement", "Y", parsed.get("disp_peak_y_mm"), None),
+    ]
+    for axis_key, metric_key, label, mx, mn in checks:
+        t_dict = active.get(axis_key, {}).get(metric_key)
+        level, measured, thresh_val = check_threshold_violation_detail(mx, mn, t_dict)
+        if level:
+            metric_label = "Disp" if metric_key == "displacement" else "Accel"
+            return {
+                "axis": label,
+                "metric": metric_key,
+                "level": level,
+                "measured_value": measured,
+                "threshold_value": thresh_val,
+                "fault_type": f"{label}-Axis {metric_label} {level} Threshold",
+            }
+    return None
 
 
 # ================= TEENSY / ESP32 FILE PARSING =================

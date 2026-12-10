@@ -71,24 +71,47 @@ static bool adxl_write(uint8_t reg, uint8_t val) {
   Wire.beginTransmission(ADXL345_ADDR);
   Wire.write(reg);
   Wire.write(val);
-  return (Wire.endTransmission() == 0);
+  return (Wire.endTransmission(true) == 0);
 }
 
 static bool adxl_read(uint8_t reg, uint8_t *buf, uint8_t len) {
   Wire.beginTransmission(ADXL345_ADDR);
   Wire.write(reg);
-  if (Wire.endTransmission(false) != 0) return false;
+  if (Wire.endTransmission(true) != 0) return false;
   if (Wire.requestFrom(ADXL345_ADDR, len) < len) return false;
   for (uint8_t i = 0; i < len; i++) buf[i] = Wire.read();
   return true;
 }
 
-static bool detect_adxl_address() {
+static bool detect_adxl_address(bool verbose = true) {
+  pinMode(ADXL_CS_PIN, OUTPUT);
+  digitalWrite(ADXL_CS_PIN, HIGH);
+  pinMode(ADXL_ADDR_PIN, OUTPUT);
+  digitalWrite(ADXL_ADDR_PIN, LOW);
+  delay(5);
+
   uint8_t addresses[] = { ADXL345_ADDR_LOW, ADXL345_ADDR_HIGH };
   for (int i = 0; i < 2; i++) {
     ADXL345_ADDR = addresses[i];
     uint8_t devId = 0;
-    if (adxl_read(REG_DEVID, &devId, 1) && devId == 0xE5) return true;
+    if (adxl_read(REG_DEVID, &devId, 1) && devId == 0xE5) {
+      if (verbose) Serial.printf("[ADXL] Detected via I2C at 0x%02X (DEVID=0xE5).\n", ADXL345_ADDR);
+      return true;
+    }
+  }
+
+  if (verbose) {
+    int i2cFound = 0;
+    Serial.print("[ADXL DIAG] I2C scan (SDA=8, SCL=9): ");
+    for (uint8_t addr = 0x03; addr <= 0x77; addr++) {
+      Wire.beginTransmission(addr);
+      if (Wire.endTransmission(true) == 0) {
+        Serial.printf("0x%02X ", addr);
+        i2cFound++;
+      }
+    }
+    if (i2cFound == 0) Serial.print("none");
+    Serial.println(" (expected 0x53 or 0x1D)");
   }
   return false;
 }
@@ -116,8 +139,12 @@ void samplingTask(void *param) {
 
   while (true) {
     if (!sensorOnline) {
-      vTaskDelay(pdMS_TO_TICKS(1000));
-      if (detect_adxl_address() && configure_adxl()) sensorOnline = true;
+      vTaskDelay(pdMS_TO_TICKS(2000));
+      if (detect_adxl_address(true) && configure_adxl()) {
+        sensorOnline = true;
+        Serial.println("[ADXL] Configuration OK with FIFO Stream Mode.");
+        lastWakeTime = xTaskGetTickCount();
+      }
       continue;
     }
 
@@ -228,15 +255,19 @@ void setup() {
   delay(10);
 
   Wire.begin(I2C_SDA_PIN, I2C_SCL_PIN);
-  Wire.setClock(400000);
+  Wire.setClock(100000);
+  Wire.setTimeOut(50);
 
-  sensorOnline = detect_adxl_address();
+  sensorOnline = detect_adxl_address(true);
   if (sensorOnline) {
     if (configure_adxl()) {
       Serial.println("[ADXL] Configuration OK with FIFO Stream Mode.");
     } else {
+      Serial.println("[ADXL ERROR] Found sensor, but configure_adxl() failed!");
       sensorOnline = false;
     }
+  } else {
+    Serial.println("[ADXL WARN] Sensor not detected at boot — retrying every 2s...");
   }
 
   // Large TX buffer to prevent bottlenecking during FIFO bursting

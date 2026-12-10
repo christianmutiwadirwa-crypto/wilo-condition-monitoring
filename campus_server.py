@@ -11,6 +11,7 @@ Role:
 
 import os
 import copy
+import hmac
 import time
 import threading
 from datetime import datetime, timezone
@@ -21,6 +22,7 @@ from flask_cors import CORS
 
 try:
     from dotenv import load_dotenv
+    load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
     load_dotenv()
 except ImportError:
     pass
@@ -28,9 +30,10 @@ except ImportError:
 import db as _db
 from vibration_common import (
     CSV_HEADERS,
-    THRESHOLDS,
+    get_empty_thresholds,
+    apply_threshold_payload,
+    evaluate_parsed_thresholds_detailed,
     LocalCSVStore,
-    check_threshold_violation,
     parse_teensy_file,
     epoch_from_filename,
     parsed_to_csv_row,
@@ -44,6 +47,7 @@ STATIC_DIR = os.path.join(BASE_DIR, "static")
 
 SYNC_INTERVAL_SEC = max(2, int(os.environ.get("CAMPUS_SYNC_INTERVAL_SEC", "10")))
 RPI_CLIENT_URL = os.environ.get("RPI_CLIENT_URL", "").strip().rstrip("/")
+ADMIN_KEY = os.environ.get("ADMIN_KEY", "").strip()
 
 os.makedirs(TEMPLATE_DIR, exist_ok=True)
 os.makedirs(STATIC_DIR, exist_ok=True)
@@ -101,28 +105,63 @@ sync_state = {
 sync_wake_event = threading.Event()
 DB_CONFIGURED = _db.is_configured()
 
+thresh_lock = threading.Lock()
+THRESHOLDS = get_empty_thresholds()
+_thresholds_updated_at = 0.0
+_last_row_tuple = None
+
+
+def _check_admin_auth():
+    if not ADMIN_KEY:
+        return True, 200, "Local mode (no ADMIN_KEY set)"
+    provided = request.headers.get("X-Admin-Key", "").strip()
+    if not provided and request.is_json:
+        body = request.get_json(silent=True) or {}
+        provided = str(body.get("admin_key", "")).strip()
+    if not provided or not hmac.compare_digest(provided, ADMIN_KEY):
+        return False, 401, "Invalid or missing Admin Key."
+    return True, 200, "Authorized"
+
+
+def _row_tuple_to_parsed(row_tuple: tuple) -> dict:
+    return {
+        "max_az": row_tuple[2], "min_az": row_tuple[3],
+        "max_ax": row_tuple[8], "min_ax": row_tuple[9],
+        "max_ay": row_tuple[11], "min_ay": row_tuple[12],
+        "disp_peak_z_mm": row_tuple[14],
+        "disp_peak_x_mm": row_tuple[17],
+        "disp_peak_y_mm": row_tuple[20],
+    }
+
+
+def _load_thresholds_from_db() -> bool:
+    global _thresholds_updated_at
+    if not DB_CONFIGURED:
+        return False
+    db_thresh, db_ts = _db.load_thresholds()
+    if db_thresh is not None and db_ts > _thresholds_updated_at:
+        with thresh_lock:
+            apply_threshold_payload(THRESHOLDS, db_thresh)
+            _thresholds_updated_at = db_ts
+        if _last_row_tuple is not None:
+            _update_status_from_row(_last_row_tuple, emit_alert=False)
+        return True
+    return False
+
 
 # ================= SYNC LOGIC (NON-DESTRUCTIVE) =================
-def _update_status_from_row(row_tuple: tuple):
+def _update_status_from_row(row_tuple: tuple, emit_alert: bool = True):
     """Update latest_status from a 33-column DB row tuple."""
+    global _last_row_tuple
     try:
+        _last_row_tuple = row_tuple
         epoch = float(row_tuple[1])
         max_az = float(row_tuple[2]) if row_tuple[2] is not None else 0.0
-        max_ax = float(row_tuple[8]) if row_tuple[8] is not None else None
-        max_ay = float(row_tuple[11]) if row_tuple[11] is not None else None
         top_freq = float(row_tuple[23]) if row_tuple[23] is not None else 0.0
 
-        violation, axis_name, mag = None, None, max_az
-        for ax_label, ax_key, val in [
-            ("Z", "z_axis", max_az),
-            ("X", "x_axis", max_ax),
-            ("Y", "y_axis", max_ay),
-        ]:
-            if val is not None:
-                v = check_threshold_violation(val, THRESHOLDS[ax_key]["acceleration"])
-                if v:
-                    violation, axis_name, mag = v, ax_label, val
-                    break
+        with thresh_lock:
+            thresh_snap = copy.deepcopy(THRESHOLDS)
+        violation = evaluate_parsed_thresholds_detailed(_row_tuple_to_parsed(row_tuple), thresh_snap)
 
         ts_str = datetime.fromtimestamp(epoch, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         with status_lock:
@@ -130,23 +169,28 @@ def _update_status_from_row(row_tuple: tuple):
             latest_status["magnitude"] = max_az
             latest_status["frequency"] = top_freq
             if violation:
-                latest_status["status"] = f"{violation} Threshold"
+                latest_status["status"] = f"{violation['level']} Threshold"
                 latest_status["alert"] = True
-                latest_status["alert_type"] = f"{axis_name}-Axis {violation} Threshold"
+                latest_status["alert_type"] = violation["fault_type"]
                 latest_status["alert_time"] = ts_str
-                socketio.emit(
-                    "alert_notification",
-                    {
-                        "alert_type": latest_status["alert_type"],
-                        "timestamp": ts_str,
-                        "magnitude": mag,
-                        "axis": axis_name,
-                    },
-                )
             else:
                 latest_status["status"] = "Normal"
                 latest_status["alert"] = False
                 latest_status["alert_type"] = None
+
+        if emit_alert and violation:
+            socketio.emit(
+                "alert_notification",
+                {
+                    "alert_type": violation["fault_type"],
+                    "timestamp": ts_str,
+                    "magnitude": violation["measured_value"],
+                    "axis": violation["axis"],
+                    "metric": violation["metric"],
+                    "threshold_level": violation["level"],
+                    "threshold_value": violation["threshold_value"],
+                },
+            )
     except Exception as e:
         print(f"[CAMPUS SYNC] Status update warning: {e}")
 
@@ -292,6 +336,16 @@ def sync_from_cloud_dbs() -> int:
                 print(f"[CAMPUS SYNC] Downloaded {downloaded} new row(s) from Neon DBs.")
                 socketio.emit("data_update", {"type": "cloud_sync", "count": downloaded})
 
+            if _load_thresholds_from_db():
+                with thresh_lock:
+                    t_payload = copy.deepcopy(THRESHOLDS)
+                    ts = _thresholds_updated_at
+                t_payload["configured"] = ts > 0.0
+                t_payload["updated_at"] = ts
+                t_payload["admin_required"] = bool(ADMIN_KEY)
+                t_payload["admin_configured"] = True
+                socketio.emit("thresholds_updated", t_payload)
+
             with sync_state_lock:
                 sync_state["last_sync_utc"] = datetime.now(timezone.utc).isoformat()
                 sync_state["last_synced_count"] = downloaded
@@ -299,6 +353,16 @@ def sync_from_cloud_dbs() -> int:
                 sync_state["last_local_epoch"] = last_local_epoch
                 sync_state["last_error"] = None
         except Exception as e:
+            if _load_thresholds_from_db():
+                with thresh_lock:
+                    t_payload = copy.deepcopy(THRESHOLDS)
+                    ts = _thresholds_updated_at
+                t_payload["configured"] = ts > 0.0
+                t_payload["updated_at"] = ts
+                t_payload["admin_required"] = bool(ADMIN_KEY)
+                t_payload["admin_configured"] = True
+                socketio.emit("thresholds_updated", t_payload)
+
             with sync_state_lock:
                 sync_state["last_error"] = str(e)
             print(f"[CAMPUS SYNC ERROR] Neon fetch failed: {e}")
@@ -419,13 +483,64 @@ def api_latest_kpi():
         return jsonify(copy.deepcopy(latest_kpi))
 
 
-@app.route("/api/thresholds", methods=["GET"])
+@app.route("/api/admin/verify", methods=["POST"])
+def api_admin_verify():
+    ok, code, msg = _check_admin_auth()
+    return jsonify({"authorized": ok, "message": msg}), code
+
+
+@app.route("/api/thresholds", methods=["GET", "POST"])
 def api_thresholds():
-    return jsonify(THRESHOLDS)
+    global _thresholds_updated_at
+    if request.method == "POST":
+        ok, code, msg = _check_admin_auth()
+        if not ok:
+            return jsonify({"status": "error", "message": msg}), code
+
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({"status": "error", "message": "Expected JSON object"}), 400
+
+        with thresh_lock:
+            apply_threshold_payload(THRESHOLDS, data)
+            snap = copy.deepcopy(THRESHOLDS)
+
+        ts = _db.save_thresholds(snap) if DB_CONFIGURED else time.time()
+        if ts <= 0.0:
+            ts = time.time()
+        _thresholds_updated_at = ts
+        if _last_row_tuple is not None:
+            _update_status_from_row(_last_row_tuple, emit_alert=False)
+
+        payload = copy.deepcopy(snap)
+        payload["configured"] = True
+        payload["updated_at"] = ts
+        payload["admin_required"] = bool(ADMIN_KEY)
+        payload["admin_configured"] = True
+        socketio.emit("thresholds_updated", payload)
+        return jsonify({"status": "saved", "thresholds": payload}), 200
+
+    try:
+        _load_thresholds_from_db()
+    except Exception:
+        pass
+
+    with thresh_lock:
+        payload = copy.deepcopy(THRESHOLDS)
+        ts = _thresholds_updated_at
+    payload["configured"] = ts > 0.0
+    payload["updated_at"] = ts
+    payload["admin_required"] = bool(ADMIN_KEY)
+    payload["admin_configured"] = True
+    return jsonify(payload)
 
 
 @app.route("/api/log_event", methods=["POST"])
 def api_log_event():
+    ok, code, msg = _check_admin_auth()
+    if not ok:
+        return jsonify({"status": "error", "message": msg}), code
+
     data = request.get_json(silent=True) or {}
     if "fault_type" not in data:
         return jsonify({"error": "fault_type is required"}), 400

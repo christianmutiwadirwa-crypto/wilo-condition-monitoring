@@ -13,6 +13,7 @@ Environment variables:
 """
 
 import os
+import json
 import threading
 import urllib.parse
 from datetime import datetime, date, timezone, timedelta
@@ -313,6 +314,12 @@ CREATE TABLE IF NOT EXISTS vibration_events (
     csv_content     TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_events_created ON vibration_events(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS app_thresholds (
+    id         INTEGER PRIMARY KEY CHECK (id = 1),
+    config     TEXT NOT NULL,
+    updated_at DOUBLE PRECISION NOT NULL
+);
 """
 
 _MIGRATION_COLUMNS = [
@@ -965,3 +972,76 @@ def parsed_to_row_dict(parsed: dict, date_str: str, epoch_time: float, extra: di
 def row_tuple_to_csv_list(row_tuple: tuple) -> list:
     """Convert a 33-column DB tuple into a CSV row list (None -> '')."""
     return ["" if v is None else v for v in row_tuple]
+
+
+# ================= SHARED THRESHOLDS (app_thresholds) =================
+def save_thresholds(thresh_dict: dict) -> float:
+    """
+    Persist thresholds JSON to app_thresholds across all configured Neon slots
+    so thresholds stay intact across 15-day DB rotations. Returns updated_at epoch.
+    """
+    if not is_configured():
+        return 0.0
+    updated_at = datetime.now(timezone.utc).timestamp()
+    payload_json = json.dumps(thresh_dict)
+    for slot in configured_slots():
+        try:
+            _ensure_slot_initialized(slot)
+            used_slot, conn = _get_conn(slot)
+            close_conn = False
+            try:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        INSERT INTO app_thresholds (id, config, updated_at)
+                        VALUES (1, %s, %s)
+                        ON CONFLICT (id) DO UPDATE
+                            SET config = EXCLUDED.config,
+                                updated_at = EXCLUDED.updated_at
+                        """,
+                        (payload_json, updated_at),
+                    )
+                    conn.commit()
+            except Exception as e:
+                close_conn = True
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+                print(f"[DB slot {used_slot} WARN] save_thresholds: {e}")
+            finally:
+                _put_conn(used_slot, conn, close=close_conn)
+        except Exception as e:
+            print(f"[DB slot {slot} WARN] save_thresholds skipped: {e}")
+    return updated_at
+
+
+def load_thresholds():
+    """
+    Load the newest app_thresholds config across configured Neon slots.
+    Returns (config_dict_or_None, updated_at_float).
+    """
+    if not is_configured():
+        return None, 0.0
+    best_cfg = None
+    best_ts = 0.0
+    for slot in configured_slots():
+        try:
+            _ensure_slot_initialized(slot)
+            used_slot, conn = _get_conn(slot)
+            close_conn = False
+            try:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT config, updated_at FROM app_thresholds WHERE id = 1")
+                    row = cur.fetchone()
+                    if row and float(row[1]) > best_ts:
+                        best_ts = float(row[1])
+                        best_cfg = json.loads(row[0])
+            except Exception as e:
+                close_conn = True
+                print(f"[DB slot {used_slot} WARN] load_thresholds: {e}")
+            finally:
+                _put_conn(used_slot, conn, close=close_conn)
+        except Exception:
+            pass
+    return best_cfg, best_ts
